@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<plugin id="webvault-engine" version="0.1.0" xmlns="http://apache.org/cordova/ns/plugins/1.0">
+  <platform name="android">
+    <config-file target="res/xml/config.xml" parent="/*">
+      <feature name="Engine"><param name="android-package" value="com.webvault.Engine"/></feature>
+    </config-file>
+    <config-file target="AndroidManifest.xml" parent="/*">
+      <uses-permission android:name="android.permission.INTERNET"/>
+    </config-file>
+    <source-file src="Engine.java" target-dir="src/com/webvault"/>
+  </platform>
+</plugin>

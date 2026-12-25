@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebVault</title>
+<style>
+/* الألوان والمظهر */
+:root{--bg:#f3f6f5;--card:#fff;--ink:#10231f;--on:#08785f}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1917;--card:#182724;--ink:#e7f1ee;--on:#4fd1b0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+header,nav{position:fixed;left:0;right:0;height:56px;display:flex;gap:6px;padding:6px;background:var(--card)}
+header{top:0}nav{bottom:0;justify-content:space-around}
+main{position:fixed;top:56px;bottom:56px;left:0;right:0;overflow:auto;padding:16px}
+button,input{font:inherit;color:inherit;border:0;border-radius:10px;background:var(--bg);min-height:44px;padding:0 12px}
+input{flex:1;min-width:0;direction:ltr}
+#shield.on{background:var(--on);color:var(--card)}
+.row{display:flex;gap:8px;margin:8px 0}.row>:first-child{flex:1;text-align:start;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+main button{background:var(--card)}
+</style>
+</head>
+<body>
+<header>
+  <input id="address" placeholder="ابحث أو اكتب عنواناً" enterkeyhint="go">
+  <button id="shield"></button>
+</header>
+<main id="page"></main>
+<nav>
+  <button data-do="back">رجوع</button><button data-do="forward">تقدم</button><button data-do="reload">تحديث</button>
+  <button data-do="home">الرئيسية</button><button data-do="tabs" id="count"></button><button data-do="menu">المزيد</button>
+</nav>
+<script src="cordova.js"></script>
+<script>
+// الحالة المحفوظة محلياً
+const D = {favs:[], off:[], on:true, updated:0, lists:[
+  'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext',
+  'https://easylist.to/easylist/easylist.txt',
+  'https://easylist.to/easylist/easyprivacy.txt',
+  'https://filters.adtidy.org/extension/ublock/filters/2.txt',
+  'https://filters.adtidy.org/extension/ublock/filters/3.txt',
+  'https://filters.adtidy.org/extension/ublock/filters/11.txt'],
+  tabs:[{id:1,url:''}], cur:1};
+let S = D, rules = 0;
+try { S = Object.assign(D, JSON.parse(localStorage.wv || '{}')); } catch (e) {}
+const $ = id => document.getElementById(id);
+const save = () => localStorage.wv = JSON.stringify(S);
+const tab = () => S.tabs.find(t => t.id === S.cur);
+const host = u => { try { return new URL(u).hostname; } catch (e) { return ''; } };
+const call = (action, ...args) => new Promise((ok, no) => cordova.exec(ok, no, 'Engine', action, args));
+
+// إنشاء صف أزرار بأمان دون innerHTML
+function row(...items) {
+  const d = document.createElement('div'); d.className = 'row';
+  items.forEach(([text, fn]) => { const b = document.createElement('button'); b.textContent = text; b.onclick = fn; d.append(b); });
+  $('page').append(d);
+}
+function shield() {
+  const h = host(tab().url), on = S.on && !S.off.includes(h);
+  $('shield').className = on ? 'on' : '';
+  $('shield').textContent = on ? 'محمي ' + (tab().blocked || 0) : 'متوقف';
+}
+function render() {
+  $('address').value = tab().url; $('count').textContent = 'تبويبات ' + S.tabs.length; shield(); save();
+}
+// عرض الموقع أو الصفحة الرئيسية
+function show() {
+  $('page').textContent = '';
+  if (tab().url) call('show', tab().id, tab().url, 56, 56); else { call('hide'); home(); }
+  render();
+}
+function open(input) {
+  const v = input.trim(); if (!v) return;
+  const url = /^https?:\/\//i.test(v) ? v : /^\S+\.\S+$/.test(v) ? 'https://' + v : 'https://duckduckgo.com/?q=' + encodeURIComponent(v);
+  const existed = tab().url; tab().url = url; show(); if (existed) call('load', url);
+}
+function home() {
+  if (!S.favs.length) $('page').textContent = 'أضف موقعك المفضل من زر «المزيد» أثناء تصفحه.';
+  S.favs.forEach((f, i) => row([f.name, () => open(f.url)],
+    ['تعديل', () => { const n = prompt('الاسم', f.name); if (n) { f.name = n; save(); show(); } }],
+    ['حذف', () => { S.favs.splice(i, 1); save(); show(); }]));
+}
+function panel() { call('hide'); $('page').textContent = ''; }
+const protect = () => call('protect', S.on, S.off);
+async function update() {
+  const failed = await call('update', S.lists);
+  if (failed < S.lists.length) S.updated = Date.now();
+  save(); alert(failed ? 'تعذر تحديث ' + failed + ' من القوائم' : 'تم تحديث الفلاتر');
+}
+const actions = {
+  back: () => tab().url && call('back'), forward: () => call('forward'), reload: () => call('reload'),
+  home: () => { call('close', S.cur); tab().url = ''; tab().blocked = 0; show(); },
+  tabs: () => {
+    panel();
+    S.tabs.forEach(t => row([host(t.url) || 'تبويب جديد', () => { S.cur = t.id; show(); }],
+      ['إغلاق', () => { call('close', t.id); S.tabs = S.tabs.filter(x => x !== t);
+        if (!S.tabs.length) S.tabs = [{id:Date.now() % 1e9, url:''}];
+        if (!tab()) S.cur = S.tabs[0].id; render(); actions.tabs(); }]));
+    row(['تبويب جديد', () => { S.cur = Date.now() % 1e9; S.tabs.push({id:S.cur, url:''}); show(); }]);
+  },
+  menu: () => {
+    panel(); const u = tab().url, h = host(u);
+    if (u) {
+      row(['إضافة إلى المفضلة', () => { S.favs.push({name:h, url:u}); save(); show(); }]);
+      row([S.off.includes(h) ? 'تفعيل الحماية لهذا الموقع' : 'إيقاف الحماية لهذا الموقع', () => {
+        S.off = S.off.includes(h) ? S.off.filter(x => x !== h) : [...S.off, h]; protect(); show(); call('reload'); }]);
+    }
+    row(['تحديث الفلاتر الآن', update]);
+    row(['إضافة قائمة فلاتر', () => { const l = prompt('رابط القائمة'); if (l && l.startsWith('https://')) { S.lists.push(l); save(); update(); } }]);
+    row(['مسح الكوكيز والذاكرة المؤقتة', () => call('clear').then(() => alert('تم المسح'))]);
+    row(['العودة', show]);
+    $('page').append('القواعد المحملة: ' + rules + ' — آخر تحديث: ' + (S.updated ? new Date(S.updated).toLocaleDateString('ar') : 'لم يتم'));
+  }
+};
+document.addEventListener('deviceready', () => {
+  cordova.exec(e => {
+    const t = S.tabs.find(x => x.id === e.id);
+    if (e.type === 'rules') rules = e.n;
+    else if (e.type === 'home') actions.home();
+    else if (t) { if (e.type === 'page') t.url = e.url; t.blocked = e.n; if (t === tab()) { if (document.activeElement !== $('address')) $('address').value = t.url; shield(); save(); } }
+  }, null, 'Engine', 'listen', []);
+  protect(); show();
+  if (Date.now() - S.updated > 3 * 864e5) update(); // تحديث تلقائي كل 3 أيام عند فتح التطبيق
+  document.addEventListener('backbutton', () => tab().url ? show() : navigator.app.exitApp());
+  document.querySelectorAll('[data-do]').forEach(b => b.onclick = () => actions[b.dataset.do]());
+  $('shield').onclick = () => { S.on = !S.on; protect(); shield(); save(); if (tab().url) call('reload'); };
+  $('address').onkeydown = e => { if (e.key === 'Enter') { e.target.blur(); open(e.target.value); } };
+});
+</script>
+</body>
+</html>
