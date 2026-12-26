@@ -61,7 +61,63 @@ document.addEventListener('deviceready', () => {
     return el;
   };
   const tile = (grid, text, fn) => make(grid, 'button', text).onclick = fn;
-  const favList = home;
+  let folder = '';
+  css.textContent += '.grid button.site{color:#fff;font-weight:700}header input,.card>input{width:100%}.card>input,.card>.grid{margin-bottom:8px}';
+
+  // لون ثابت لكل موقع حسب اسمه
+  const color = name => 'hsl(' + [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0) + ' 55% 38%)';
+
+  function editSite(f) {
+    panel();
+    $('page').append(f.name);
+    row(['تغيير الاسم', () => { const n = prompt('الاسم', f.name); if (n) f.name = n; save(); show(); }]);
+    (S.folders || []).filter(x => x !== f.folder).forEach(x => row(['نقل إلى: ' + x, () => { f.folder = x; save(); show(); }]));
+    if (f.folder) row(['إخراج من المجلد', () => { f.folder = ''; save(); show(); }]);
+    row(['حذف', () => { if (prompt('اكتب "حذف" للتأكيد') !== 'حذف') return; S.favs.splice(S.favs.indexOf(f), 1); save(); show(); }]);
+    row(['العودة', show]);
+  }
+
+  function drawFavs() {
+    const card = make($('page'), 'div', '', 'card');
+    make(card, 'h3', folder ? '📁 ' + folder : 'مواقعك المفضلة');
+    const search = make(card, 'input');
+    search.placeholder = 'ابحث في المفضلة'; search.dir = 'auto';
+    const grid = make(card, 'div', '', 'grid');
+    let editing = false;
+
+    const fill = () => {
+      grid.textContent = '';
+      const q = search.value.trim().toLowerCase();
+      if (folder && !q) tile(grid, '← رجوع', () => { folder = ''; show(); });
+      if (!folder && !q) (S.folders || []).forEach(x => tile(grid, '📁 ' + x, () => {
+        if (!editing) { folder = x; return show(); }
+        if (prompt('لحذف المجلد اكتب "حذف"') !== 'حذف') return;
+        S.favs.forEach(f => { if (f.folder === x) f.folder = ''; });
+        S.folders = S.folders.filter(y => y !== x); save(); show();
+      }));
+      S.favs.filter(f => q ? (f.name + f.url).toLowerCase().includes(q) : (f.folder || '') === folder).forEach(f => {
+        const b = make(grid, 'button', (editing ? '✎ ' : '') + f.name, 'site');
+        b.style.background = color(f.name);
+        b.onclick = () => editing ? editSite(f) : open(f.url);
+      });
+      if (q) return;
+      tile(grid, '+ موقع', () => {
+        let u = (prompt('رابط الموقع') || '').trim();
+        if (!u) return;
+        if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+        const name = prompt('اسم الموقع', host(u));
+        if (name) { S.favs.push({name: name, url: u, folder: folder}); save(); show(); }
+      });
+      if (!folder) tile(grid, '+ مجلد', () => {
+        const n = (prompt('اسم المجلد') || '').trim();
+        if (n && !(S.folders || []).includes(n)) { S.folders = [...(S.folders || []), n]; save(); show(); }
+      });
+    };
+    search.oninput = fill;
+    const edit = make(card, 'button', '✎ تعديل');
+    edit.onclick = () => { editing = !editing; edit.textContent = editing ? 'تم' : '✎ تعديل'; fill(); };
+    fill();
+  }
 
   home = () => {
     const stats = make($('page'), 'div', '', 'card');
@@ -75,12 +131,7 @@ document.addEventListener('deviceready', () => {
       make(line, 'span', name); make(line, 'span', value);
     });
 
-    const favs = make($('page'), 'div', '', 'card');
-    make(favs, 'h3', 'مواقعك المفضلة');
-    const grid = make(favs, 'div', '', 'grid');
-    S.favs.forEach(f => tile(grid, '★ ' + f.name, () => open(f.url)));
-    if (S.favs.length) tile(grid, '✎ تعديل', () => { panel(); row(['العودة', show]); favList(); });
-    else make(favs, 'div', 'احفظ موقع من زر ★ فوق.');
+    drawFavs();
 
     const tools = make($('page'), 'div', '', 'card');
     make(tools, 'h3', 'أدوات المتصفح');
