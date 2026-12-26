@@ -101,6 +101,18 @@ public class Engine extends CordovaPlugin {
       @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) {
         String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; emit("page", id, url, 0);
       }
+           @Override public void onPageFinished(WebView v, String url) {
+        if (!enabled || off.contains(t.host)) return;
+        v.evaluateJavascript(
+          "if(!window.wvAds)window.wvAds=setInterval(function(){"
+          + "document.querySelectorAll('body *').forEach(function(e){"
+          + "if(getComputedStyle(e).position=='fixed'"
+          + "&&e.getBoundingClientRect().top>innerHeight/2"
+          + "&&(e.matches('img,iframe')||e.querySelector('img,iframe'))"
+          + "&&!e.querySelector('video,input'))"
+          + "e.style.setProperty('display','none','important');"
+          + "});},1500)", null);
+           }
       @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); }
     });
     w.setWebChromeClient(new WebChromeClient());
