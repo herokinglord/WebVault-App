@@ -27,7 +27,8 @@ public class Engine extends CordovaPlugin {
   private boolean visible;
 
   @Override
-  public boolean execute(String action, JSONArray a, CallbackContext cb) throws JSONException {
+  public boolean execute
+      if (action.equals("bytes")) { cb.success(String.valueOf(android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()))); return true; }(String action, JSONArray a, CallbackContext cb) throws JSONException {
     if (action.equals("listen")) { events = cb; cordova.getThreadPool().execute(this::loadRules); return true; }
     if (action.equals("update")) { JSONArray urls = a.getJSONArray(0); cordova.getThreadPool().execute(() -> update(urls, cb)); return true; }
     if (action.equals("protect")) {
