@@ -138,10 +138,11 @@ document.addEventListener('deviceready', () => {
     const tools = make($('page'), 'div', '', 'card');
     make(tools, 'h3', 'أدوات المتصفح');
     const g = make(tools, 'div', '', 'grid');
-    tile(g, '⬇ التنزيلات', showDownloads);
-    tile(g, 'السجل', showHistory);
-    tile(g, 'التبويبات', () => actions.tabs());
-    tile(g, 'الإعدادات', () => actions.menu());
+    tile(g, '📊\nالتنزيلات', showDownloads);
+    tile(g, '🕘\nالسجل', showHistory);
+    tile(g, '🗂\nالتبويبات', () => actions.tabs());
+    tile(g, '⚙️ الإعدادات', () => actions.menu());
+    g.lastChild.style.gridColumn = '1 / -1';
   };
   // زر ★: خانة الاسم فاضية لكتابة أي اسم
   $('fav').onclick = () => {
@@ -228,4 +229,35 @@ document.addEventListener('deviceready', () => {
     row(['إزالة الخلفية', () => { localStorage.removeItem('wvBg'); setBg(); show(); }]);
   };
   setBg();
+
+  // المظهر الجديد: تركواز مجسم
+  const theme = make(document.head, 'style');
+  theme.textContent = `
+  :root{--bg:#06141a;--card:#0f252d;--ink:#eafcff;--on:#0fbf8f;color-scheme:dark}
+  body{background:radial-gradient(circle at 80% 20%,#0d4b55,#030a0d 60%)}
+  header,nav{background:#0a1d24;border:1px solid #1d5661;box-shadow:0 0 12px #00e5ff33}
+  header{border-radius:0 0 18px 18px}
+  nav{border-radius:18px 18px 0 0}
+  header button,header input,nav button{background:linear-gradient(#173540,#0a1a20);box-shadow:inset 0 1px #ffffff22}
+  .card{background:linear-gradient(145deg,#12303a,#08171d);border:1px solid #1fd6e655;border-radius:22px;box-shadow:0 6px 16px #0009,inset 0 0 18px #00e5ff14}
+  .grid button{white-space:pre-line;line-height:1.7}
+  .grid button:not(.site),.card>button{background:linear-gradient(#1a3b46,#0b1d24);border:1px solid #2b6672;border-radius:16px;box-shadow:0 4px 0 #04090c}
+  .dot{box-shadow:0 0 0 4px #19e6d044,0 6px 12px #000a,inset 0 3px 6px #fff5,inset 0 -5px 8px #0007}
+  button{transition:transform .1s,filter .1s}
+  button:active{transform:translateY(3px) scale(.97);filter:brightness(1.5)}
+  nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
+  nav button::after{font-size:10px;color:#8fdfe8}
+  [data-do=back]::after{content:'رجوع'}[data-do=forward]::after{content:'التالي'}
+  [data-do=reload]::after{content:'تحديث'}[data-do=home]::after{content:'الرئيسية'}
+  [data-do=menu]::after{content:'القائمة'}
+  .brand{text-align:center;margin-bottom:12px;font-size:30px;font-weight:700;text-shadow:0 0 14px #00e5ff}
+  .brand small{display:block;font-size:13px;font-weight:400;text-shadow:none}`;
+  const dash = home;
+  home = () => {
+    const brand = make($('page'), 'div', '🛡 WebVault', 'brand');
+    brand.dir = 'ltr';
+    make(brand, 'small', 'تصفح آمن وخفيف').dir = 'rtl';
+    dash();
+  };
+  if (!tab().url) show();
 });
