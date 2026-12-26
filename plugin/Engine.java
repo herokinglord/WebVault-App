@@ -43,6 +43,19 @@ public class Engine extends CordovaPlugin {
       for (int i = 0; i < h.length(); i++) s.add(h.getString(i));
       off = s; cb.success(); return true;
     }
+    if (action.equals("downloads")) { cordova.getThreadPool().execute(() -> listDownloads(cb)); return true; }
+    if (action.equals("dlremove")) { manager().remove(a.getLong(0)); cb.success(); return true; }
+    if (action.equals("dlstart")) { download(a.getString(0), null, null, null); cb.success(); return true; }
+    if (action.equals("dlopen")) {
+      try {
+        long id = a.getLong(0);
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+        i.setDataAndType(manager().getUriForDownloadedFile(id), manager().getMimeTypeForDownloadedFile(id));
+        i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        cordova.getActivity().startActivity(i); cb.success();
+      } catch (Exception e) { cb.error("open"); }
+      return true;
+    }
     cordova.getActivity().runOnUiThread(() -> {
       try { ui(action, a); cb.success(); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); }
     });
@@ -161,17 +174,7 @@ public class Engine extends CordovaPlugin {
       }
       @Override public void onHideCustomView() { hideFull(); }
     });
-    w.setDownloadListener((url, agent, disposition, mime, len) -> {
-      if (!url.startsWith("http")) return;
-      String name = URLUtil.guessFileName(url, disposition, mime);
-      DownloadManager.Request q = new DownloadManager.Request(Uri.parse(url))
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-      String cookie = CookieManager.getInstance().getCookie(url);
-      if (cookie != null) q.addRequestHeader("Cookie", cookie);
-      if (android.os.Build.VERSION.SDK_INT >= 29) q.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-      else q.setDestinationInExternalFilesDir(cordova.getActivity(), Environment.DIRECTORY_DOWNLOADS, name);
-      ((DownloadManager) cordova.getActivity().getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(q);
-    });
+    w.setDownloadListener((url, agent, disposition, mime, len) -> download(url, agent, disposition, mime));
     w.setOnKeyListener((v, key, e) -> {
       if (key != KeyEvent.KEYCODE_BACK) return false;
       if (e.getAction() == KeyEvent.ACTION_UP) {
@@ -181,6 +184,36 @@ public class Engine extends CordovaPlugin {
     });
     ((ViewGroup) webView.getView().getParent()).addView(w, new FrameLayout.LayoutParams(-1, -1));
     return t;
+  }
+
+  private DownloadManager manager() { return (DownloadManager) cordova.getActivity().getSystemService(Context.DOWNLOAD_SERVICE); }
+
+  private void download(String url, String agent, String disposition, String mime) {
+    if (!url.startsWith("http")) return;
+    String name = URLUtil.guessFileName(url, disposition, mime);
+    DownloadManager.Request q = new DownloadManager.Request(Uri.parse(url)).setTitle(name)
+      .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+    if (mime != null) q.setMimeType(mime);
+    if (agent != null) q.addRequestHeader("User-Agent", agent);
+    String cookie = CookieManager.getInstance().getCookie(url);
+    if (cookie != null) q.addRequestHeader("Cookie", cookie);
+    if (android.os.Build.VERSION.SDK_INT >= 29) q.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+    else q.setDestinationInExternalFilesDir(cordova.getActivity(), Environment.DIRECTORY_DOWNLOADS, name);
+    manager().enqueue(q);
+  }
+
+  private void listDownloads(CallbackContext cb) {
+    JSONArray list = new JSONArray();
+    try (android.database.Cursor c = manager().query(new DownloadManager.Query())) {
+      while (c.moveToNext()) list.put(new JSONObject()
+        .put("id", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)))
+        .put("name", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)))
+        .put("url", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)))
+        .put("status", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)))
+        .put("done", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)))
+        .put("size", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))));
+      cb.success(list);
+    } catch (Exception e) { cb.error("query"); }
   }
 
   private void hideFull() {
