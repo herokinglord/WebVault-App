@@ -28,13 +28,11 @@ public class Engine extends CordovaPlugin {
 
   @Override
   public boolean execute(String action, JSONArray a, CallbackContext cb) throws JSONException {
-      if (action.equals("bytes")) {
-      long n = android.net.TrafficStats.getUidRxBytes(
-          android.os.Process.myUid());
+    if (action.equals("bytes")) {
+      long n = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid());
       cb.success(String.valueOf(n));
       return true;
-      }  
-      
+    }
     if (action.equals("listen")) { events = cb; cordova.getThreadPool().execute(this::loadRules); return true; }
     if (action.equals("update")) { JSONArray urls = a.getJSONArray(0); cordova.getThreadPool().execute(() -> update(urls, cb)); return true; }
     if (action.equals("protect")) {
@@ -101,7 +99,7 @@ public class Engine extends CordovaPlugin {
       @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) {
         String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; emit("page", id, url, 0);
       }
-           @Override public void onLoadResource(WebView v, String url) {
+      @Override public void onLoadResource(WebView v, String url) {
         if (!enabled || off.contains(t.host)) return;
         v.evaluateJavascript(
           "if(!window.wvObs&&document.documentElement){"
@@ -119,8 +117,7 @@ public class Engine extends CordovaPlugin {
           + "window.wvObs.observe(document.documentElement,"
           + "{childList:true,subtree:true,attributes:true});"
           + "run();}", null);
-           }   
-           }
+      }
       @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); }
     });
     w.setWebChromeClient(new WebChromeClient());
