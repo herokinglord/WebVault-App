@@ -24,6 +24,7 @@ main button{background:var(--card)}
 </head>
 <body>
 <header>
+   <button id="fav">★</button>
   <input id="address" placeholder="ابحث أو اكتب عنواناً" enterkeyhint="go">
   <button id="ai">AI</button>
   <span id="speed" dir="ltr"></span>
@@ -126,7 +127,17 @@ document.addEventListener('deviceready', () => {
   protect(); show();
   if (Date.now() - S.updated > 3 * 864e5) update(); // تحديث تلقائي كل 3 أيام عند فتح التطبيق
   document.addEventListener('backbutton', () => tab().url ? show() : navigator.app.exitApp());
-    $('ai').onclick = () => {
+   $('fav').onclick = () => {
+    const u = tab().url;
+    if (!u) return alert('افتح صفحة الأول');
+    if (S.favs.some(f => f.url === u)) return alert('الصفحة محفوظة قبل كده');
+    const name = prompt('اسم الصفحة', host(u));
+    if (!name) return;
+    S.favs.push({name: name, url: u});
+    save();
+    alert('تم الحفظ');
+  };   
+  $('ai').onclick = () => {
     let q = $('address').value.trim();
     if (!q || q === tab().url) q = (prompt('اسأل الذكاء الاصطناعي') || '').trim();
     if (q) open('https://www.perplexity.ai/search?q=' + encodeURIComponent(q));
