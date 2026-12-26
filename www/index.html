@@ -122,6 +122,20 @@ document.addEventListener('deviceready', () => {
   protect(); show();
   if (Date.now() - S.updated > 3 * 864e5) update(); // تحديث تلقائي كل 3 أيام عند فتح التطبيق
   document.addEventListener('backbutton', () => tab().url ? show() : navigator.app.exitApp());
+    $('ai').onclick = () => {
+    let q = $('address').value.trim();
+    if (!q || q === tab().url) q = (prompt('اسأل الذكاء الاصطناعي') || '').trim();
+    if (q) open('https://www.perplexity.ai/search?q=' + encodeURIComponent(q));
+  };
+  let last, time;
+  setInterval(async () => {
+    const bytes = Number(await call('bytes')), now = Date.now();
+    if (time) {
+      const k = Math.max(0, bytes - last) / 1024 / ((now - time) / 1000);
+      $('speed').textContent = k < 1024 ? Math.round(k) + ' KB/s' : (k / 1024).toFixed(1) + ' MB/s';
+    }
+    last = bytes; time = now;
+  }, 1000);
   document.querySelectorAll('[data-do]').forEach(b => b.onclick = () => actions[b.dataset.do]());
   $('shield').onclick = () => { S.on = !S.on; protect(); shield(); save(); if (tab().url) call('reload'); };
   $('address').onkeydown = e => { if (e.key === 'Enter') { e.target.blur(); open(e.target.value); } };
