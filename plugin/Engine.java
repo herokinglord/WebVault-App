@@ -8,6 +8,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.*;
+import android.webkit.CookieManager;
 import android.widget.FrameLayout;
 import org.apache.cordova.*;
 import org.json.*;
