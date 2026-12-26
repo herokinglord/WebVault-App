@@ -32,6 +32,7 @@ document.addEventListener('deviceready', () => {
   const menu = actions.menu;
   actions.menu = () => {
     menu();
+    row(['⬇ التنزيلات', showDownloads]);
     row(['سجل التصفح', showHistory]);
     row([S.noImg ? 'تشغيل الصور' : 'توفير البيانات (إيقاف الصور)', async () => {
       S.noImg = !S.noImg; save();
@@ -136,9 +137,51 @@ document.addEventListener('deviceready', () => {
     const tools = make($('page'), 'div', '', 'card');
     make(tools, 'h3', 'أدوات المتصفح');
     const g = make(tools, 'div', '', 'grid');
+    tile(g, '⬇ التنزيلات', showDownloads);
     tile(g, 'السجل', showHistory);
     tile(g, 'التبويبات', () => actions.tabs());
     tile(g, 'الإعدادات', () => actions.menu());
   };
   if (!tab().url) show();
+
+  // مدير التنزيلات
+  function showDownloads() {
+    panel();
+    row(['العودة', show]);
+    row(['+ تنزيل من رابط', () => {
+      const u = (prompt('رابط الملف') || '').trim();
+      if (/^https?:\/\//i.test(u)) call('dlstart', u);
+    }]);
+    const list = make($('page'), 'div');
+    const mb = n => (n / 1048576).toFixed(1) + ' MB';
+    const icon = n => /\.(mp4|mkv|webm)$/i.test(n) ? '🎬' : /\.(mp3|m4a|wav)$/i.test(n) ? '🎵' : /\.(jpe?g|png|gif|webp)$/i.test(n) ? '🖼' : /\.apk$/i.test(n) ? '📦' : '📄';
+    let before = '';
+    const draw = async () => {
+      if (!list.isConnected) return;
+      const items = (await call('downloads')).sort((a, b) => b.id - a.id);
+      const now = JSON.stringify(items);
+      if (now !== before && list.isConnected) {
+        before = now;
+        list.textContent = items.length ? '' : 'لا توجد تنزيلات.';
+        items.forEach(d => {
+          const card = make(list, 'div', '', 'card');
+          make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
+          const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً (بانتظار الشبكة)', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
+          make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
+          if (d.status !== 8 && d.size > 0) {
+            const bar = make(card, 'progress');
+            bar.max = d.size; bar.value = d.done; bar.style.width = '100%';
+          }
+          const g = make(card, 'div', '', 'grid');
+          if (d.status === 8) tile(g, 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
+          if (d.status === 16) tile(g, 'إعادة', async () => { await call('dlremove', d.id); call('dlstart', d.url); });
+          tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
+            if (prompt('سيتم حذف الملف. اكتب "حذف" للتأكيد') === 'حذف') call('dlremove', d.id);
+          });
+        });
+      }
+      setTimeout(draw, 1000);
+    };
+    draw();
+  }
 });
