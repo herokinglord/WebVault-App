@@ -63,7 +63,7 @@ document.addEventListener('deviceready', () => {
   };
   const tile = (grid, text, fn) => make(grid, 'button', text).onclick = fn;
   let folder = '';
-  css.textContent += '.grid button.site{color:#fff;font-weight:700}header input,.card>input{width:100%}.card>input,.card>.grid{margin-bottom:8px}';
+  css.textContent += '.grid button.site{background:none;padding:4px 0;display:flex;flex-direction:column;align-items:center;gap:6px}.dot{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:700}.label{font-size:14px;line-height:1.3;width:100%;overflow-wrap:anywhere}header input,.card>input{width:100%}.card>input,.card>.grid{margin-bottom:8px}';
 
   // لون ثابت لكل موقع حسب اسمه
   const color = name => 'hsl(' + [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0) + ' 55% 38%)';
@@ -97,8 +97,9 @@ document.addEventListener('deviceready', () => {
         S.folders = S.folders.filter(y => y !== x); save(); show();
       }));
       S.favs.filter(f => q ? (f.name + f.url).toLowerCase().includes(q) : (f.folder || '') === folder).forEach(f => {
-        const b = make(grid, 'button', (editing ? '✎ ' : '') + f.name, 'site');
-        b.style.background = color(f.name);
+        const b = make(grid, 'button', '', 'site');
+        make(b, 'span', editing ? '✎' : [...f.name][0].toUpperCase(), 'dot').style.background = color(f.name);
+        make(b, 'span', f.name, 'label').dir = 'auto';
         b.onclick = () => editing ? editSite(f) : open(f.url);
       });
       if (q) return;
@@ -106,7 +107,7 @@ document.addEventListener('deviceready', () => {
         let u = (prompt('رابط الموقع') || '').trim();
         if (!u) return;
         if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
-        const name = prompt('اسم الموقع', host(u));
+        const name = (prompt('اكتب اسم للموقع') || '').trim();
         if (name) { S.favs.push({name: name, url: u, folder: folder}); save(); show(); }
       });
       if (!folder) tile(grid, '+ مجلد', () => {
@@ -141,6 +142,16 @@ document.addEventListener('deviceready', () => {
     tile(g, 'السجل', showHistory);
     tile(g, 'التبويبات', () => actions.tabs());
     tile(g, 'الإعدادات', () => actions.menu());
+  };
+  // زر ★: خانة الاسم فاضية لكتابة أي اسم
+  $('fav').onclick = () => {
+    const u = tab().url;
+    if (!u) return alert('افتح صفحة الأول');
+    if (S.favs.some(f => f.url === u)) return alert('الصفحة محفوظة قبل كده');
+    const name = prompt('اكتب اسم للصفحة (سيبه فاضي لاستخدام اسم الموقع)');
+    if (name === null) return;
+    S.favs.push({name: name.trim() || host(u), url: u});
+    save(); alert('تم الحفظ');
   };
   if (!tab().url) show();
 
@@ -184,4 +195,37 @@ document.addEventListener('deviceready', () => {
     };
     draw();
   }
+
+  // خلفية من صور الموبايل
+  const setBg = () => {
+    let img = null;
+    try { img = localStorage.wvBg; } catch (e) {}
+    $('page').style.background = img ? 'linear-gradient(#0007,#0007), url(' + img + ') center/cover' : '';
+  };
+  const picker = document.createElement('input');
+  picker.type = 'file'; picker.accept = 'image/*'; picker.hidden = true;
+  document.body.append(picker);
+  picker.onchange = () => {
+    const file = picker.files[0];
+    if (!file) return;
+    const photo = new Image();
+    photo.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(photo.width, photo.height));
+      const c = document.createElement('canvas');
+      c.width = photo.width * k; c.height = photo.height * k;
+      c.getContext('2d').drawImage(photo, 0, 0, c.width, c.height);
+      try { localStorage.wvBg = c.toDataURL('image/jpeg', 0.8); setBg(); show(); }
+      catch (e) { alert('الصورة كبيرة، اختار صورة تانية'); }
+      URL.revokeObjectURL(photo.src);
+    };
+    photo.src = URL.createObjectURL(file);
+    picker.value = '';
+  };
+  const menuBeforeBg = actions.menu;
+  actions.menu = () => {
+    menuBeforeBg();
+    row(['🖼 اختيار خلفية', () => picker.click()]);
+    row(['إزالة الخلفية', () => { localStorage.removeItem('wvBg'); setBg(); show(); }]);
+  };
+  setBg();
 });
