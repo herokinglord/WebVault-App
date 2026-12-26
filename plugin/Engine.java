@@ -24,7 +24,9 @@ public class Engine extends CordovaPlugin {
   private volatile boolean enabled = true;
   private CallbackContext events;
   private int current, top, bottom;
-  private boolean visible;
+  private boolean visible, noImages;
+  private View full;
+  private WebChromeClient.CustomViewCallback fullDone;
 
   @Override
   public boolean execute(String action, JSONArray a, CallbackContext cb) throws JSONException {
@@ -60,6 +62,10 @@ public class Engine extends CordovaPlugin {
       case "forward": if (t != null) t.web.goForward(); break;
       case "reload": if (t != null) t.web.reload(); break;
       case "hide": visible = false; break;
+      case "images":
+        noImages = a.getBoolean(0);
+        for (Tab x : tabs.values()) x.web.getSettings().setBlockNetworkImage(noImages);
+        break;
       case "close": Tab c = tabs.remove(a.getInt(0)); if (c != null) { ((ViewGroup) c.web.getParent()).removeView(c.web); c.web.destroy(); } break;
       case "clear":
         CookieManager.getInstance().removeAllCookies(null); WebStorage.getInstance().deleteAllData();
@@ -84,6 +90,8 @@ public class Engine extends CordovaPlugin {
     s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
     s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
     s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setGeolocationEnabled(false);
+    s.setSupportMultipleWindows(true);
+    s.setBlockNetworkImage(noImages);
     CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
     w.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
@@ -94,7 +102,14 @@ public class Engine extends CordovaPlugin {
         return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
       }
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-        String s = r.getUrl().getScheme(); return !("http".equals(s) || "https".equals(s));
+        String s = r.getUrl().getScheme();
+        if (!("http".equals(s) || "https".equals(s))) return true;
+        String h = r.getUrl().getHost();
+        if (!enabled || !r.isForMainFrame() || h == null || t.host.isEmpty() || off.contains(t.host) || site(h).equals(site(t.host))) return false;
+        boolean bad = matches(block, h) || matches(third, h) || h.matches(".*(1xbet|melbet|linebet|mostbet).*");
+        if (!bad && (r.hasGesture() || r.isRedirect())) return false;
+        emit("blocked", id, "", ++t.blocked);
+        return true;
       }
       @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) {
         String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; emit("page", id, url, 0);
@@ -120,7 +135,32 @@ public class Engine extends CordovaPlugin {
       }
       @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); }
     });
-    w.setWebChromeClient(new WebChromeClient());
+    w.setWebChromeClient(new WebChromeClient() {
+      // النوافذ الجديدة: تُفتح فقط روابط نفس الموقع
+      @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
+        WebView.HitTestResult hit = v.getHitTestResult();
+        String url = hit.getExtra();
+        if (gesture && url != null && hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+          String h = Uri.parse(url).getHost();
+          if (h != null && (!enabled || off.contains(t.host) || site(h).equals(site(t.host)))) v.loadUrl(url);
+        }
+        return false;
+      }
+      @Override public void onShowCustomView(View view, CustomViewCallback done) {
+        if (full != null) { done.onCustomViewHidden(); return; }
+        full = view; fullDone = done;
+        view.setBackgroundColor(0xFF000000); view.setKeepScreenOn(true);
+        ((ViewGroup) cordova.getActivity().getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(-1, -1));
+        cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        view.setFocusableInTouchMode(true); view.requestFocus();
+        view.setOnKeyListener((v, key, e) -> {
+          if (key != KeyEvent.KEYCODE_BACK) return false;
+          if (e.getAction() == KeyEvent.ACTION_UP) hideFull();
+          return true;
+        });
+      }
+      @Override public void onHideCustomView() { hideFull(); }
+    });
     w.setDownloadListener((url, agent, disposition, mime, len) -> {
       if (!url.startsWith("http")) return;
       String name = URLUtil.guessFileName(url, disposition, mime);
@@ -134,11 +174,21 @@ public class Engine extends CordovaPlugin {
     });
     w.setOnKeyListener((v, key, e) -> {
       if (key != KeyEvent.KEYCODE_BACK) return false;
-      if (e.getAction() == KeyEvent.ACTION_UP) { if (w.canGoBack()) w.goBack(); else emit("home", id, "", 0); }
+      if (e.getAction() == KeyEvent.ACTION_UP) {
+        if (full != null) hideFull(); else if (w.canGoBack()) w.goBack(); else emit("home", id, "", 0);
+      }
       return true;
     });
     ((ViewGroup) webView.getView().getParent()).addView(w, new FrameLayout.LayoutParams(-1, -1));
     return t;
+  }
+
+  private void hideFull() {
+    if (full == null) return;
+    ((ViewGroup) full.getParent()).removeView(full);
+    full = null;
+    cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+    fullDone.onCustomViewHidden();
   }
 
   private static boolean matches(Set<String> set, String h) {
