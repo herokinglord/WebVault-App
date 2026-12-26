@@ -15,7 +15,8 @@ header{top:0}nav{bottom:0;justify-content:space-around}
 main{position:fixed;top:56px;bottom:56px;left:0;right:0;overflow:auto;padding:16px}
 button,input{font:inherit;color:inherit;border:0;border-radius:10px;background:var(--bg);min-height:44px;padding:0 12px}
 input{flex:1;min-width:0;direction:ltr}
-#shield.on{background:var(--on);color:var(--card)}
+#shield.on
+#speed{align-self:center;font-size:11px;min-width:52px;text-align:center}  {background:var(--on);color:var(--card)}
 .row{display:flex;gap:8px;margin:8px 0}.row>:first-child{flex:1;text-align:start;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 main button{background:var(--card)}
 </style>
@@ -23,6 +24,8 @@ main button{background:var(--card)}
 <body>
 <header>
   <input id="address" placeholder="ابحث أو اكتب عنواناً" enterkeyhint="go">
+  <button id="ai">AI</button>
+  <span id="speed" dir="ltr"></span>
   <button id="shield"></button>
 </header>
 <main id="page"></main>
