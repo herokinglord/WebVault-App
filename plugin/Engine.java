@@ -15,6 +15,9 @@ import org.json.*;
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /** محرك التصفح: WebView أصلي لكل تبويب مع حجب الطلبات قبل تحميلها */
 public class Engine extends CordovaPlugin {
@@ -29,6 +32,31 @@ public class Engine extends CordovaPlugin {
   private android.widget.TextView videoButton;
   private android.widget.ProgressBar loading;
   private WebChromeClient.CustomViewCallback fullDone;
+
+  /** سكربت يُحقن داخل الصفحة: يرصد روابط الفيديو حتى لو كانت بلا امتداد (m3u8 عبر fetch/XHR) */
+  private static final String CAPTURE_JS =
+    "(function(){if(window.__wvCap)return;window.__wvCap=1;"
+    + "var P=window.prompt;"
+    + "function send(t,u){try{P.call(window,'wv:'+JSON.stringify({t:t,u:u?String(u):''}));}catch(e){}}"
+    + "function isM(u){return typeof u==='string'&&/(\\.m3u8|\\.mp4|\\.webm|\\.m4v|\\.mov)(\\?|#|$)/i.test(u);}"
+    + "function ct(ct){return /mpegurl/i.test(ct||'');}"
+    + "var f=window.fetch;"
+    + "if(f){window.fetch=function(input,init){"
+    + "var u=typeof input==='string'?input:(input&&input.url)||'';"
+    + "var p=f.apply(this,arguments);"
+    + "try{p.then(function(r){try{var c=r.headers.get('content-type')||'';"
+    + "if(ct(c)||isM(u))send('media',u);}catch(e){}});}catch(e){}"
+    + "return p;};}"
+    + "var X=XMLHttpRequest.prototype.open;"
+    + "XMLHttpRequest.prototype.open=function(m,u){"
+    + "try{var s=this;if(isM(u))send('media',u);"
+    + "s.addEventListener('load',function(){try{"
+    + "var c=s.getResponseHeader('content-type')||'';"
+    + "if(ct(c))return send('media',u);"
+    + "if((s.responseType==''||s.responseType==='text')&&typeof s.responseText==='string'"
+    + "&&s.responseText.indexOf('#EXTM3U')===0)send('media',u);}catch(e){}});}catch(e){}"
+    + "return X.apply(this,arguments);};"
+    + "})();";
 
   @Override
   public boolean execute(String action, JSONArray a, CallbackContext cb) throws JSONException {
@@ -107,10 +135,11 @@ public class Engine extends CordovaPlugin {
     w.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
         String path = r.getUrl().getPath(), from = r.getUrl().getHost();
-        if (path != null && from != null && path.matches("(?i).*\\.(mp4|webm|m4v|mov)") && !matches(block, from) && !matches(third, from)
+        String full = r.getUrl().toString();
+        // أى فيديو مباشر أو قائمة بث (m3u8) يظهر فوراً في زر التنزيل
+        if (path != null && from != null && path.matches("(?i).*\\.(mp4|webm|m4v|mov|m3u8)") && !matches(block, from) && !matches(third, from)
             && !t.host.contains("youtube") && t.videos.size() < 20) {
-          t.videos.put(from + path, r.getUrl().toString());
-          v.post(() -> showVideoButton());
+          if (t.videos.put(k(full), full) == null) v.post(() -> showVideoButton());
         }
         if (!enabled || r.isForMainFrame() || off.contains(t.host)) return null;
         String h = r.getUrl().getHost();
@@ -130,6 +159,10 @@ public class Engine extends CordovaPlugin {
       }
       @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) {
         String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; t.videos.clear(); showVideoButton(); emit("page", id, url, 0);
+      }
+      @Override public void onPageFinished(WebView v, String url) {
+        // حقن الراصد بعد تحميل الصفحة لالتقاط روابط m3u8 اللى بتتبعت بلا امتداد
+        v.evaluateJavascript(CAPTURE_JS, null);
       }
       @Override public void onLoadResource(WebView v, String url) {
         if (!enabled || off.contains(t.host)) return;
@@ -154,6 +187,22 @@ public class Engine extends CordovaPlugin {
     });
     w.setWebChromeClient(new WebChromeClient() {
       @Override public void onProgressChanged(WebView v, int p) { if (id == current) showProgress(p); }
+      // جسر صغير من الصفحة للمحرك: الصفحة تنادي prompt('wv:{...}') ونحن نسجّل الرابط
+      @Override public boolean onJsPrompt(WebView v, String url, String message, String def, JsPromptResult res) {
+        if (message != null && message.startsWith("wv:")) {
+          try {
+            JSONObject o = new JSONObject(message.substring(3));
+            String u = o.optString("u");
+            if ("media".equals(o.optString("t")) && u.startsWith("http") && !u.matches("(?i).*\\.(mpd|ts|m4s)$")
+                && t.videos.size() < 20 && t.videos.put(k(u), u) == null) {
+              showVideoButton();
+            }
+          } catch (Exception ignored) {}
+          res.confirm("");
+          return true;
+        }
+        return false;
+      }
       // النوافذ الجديدة: تُفتح فقط روابط نفس الموقع
       @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
         WebView.HitTestResult hit = v.getHitTestResult();
@@ -191,9 +240,15 @@ public class Engine extends CordovaPlugin {
     return t;
   }
 
-  // مدير تنزيل خاص: إيقاف واستئناف باستخدام Range
+  private static String k(String url) {
+    Uri u = Uri.parse(url);
+    return u.getHost() + (u.getPath() == null ? "" : u.getPath());
+  }
+
+  // مدير تنزيل خاص: إيقاف واستئناف باستخدام Range، ودعم بث HLS بتجميع المقاطع
   static class Job {
     long id; String url, name, agent, referer, mime, uri, tag;
+    boolean hls;
     volatile long done, size = -1; volatile int status = 1, reason, turn;
   }
   private final Map<Long, Job> jobs = new java.util.concurrent.ConcurrentHashMap<>();
@@ -212,8 +267,10 @@ public class Engine extends CordovaPlugin {
         x.id = o.getLong("id"); x.url = o.getString("url"); x.name = o.getString("name");
         x.agent = o.optString("agent", null); x.referer = o.optString("referer", null); x.mime = o.optString("mime", null);
         x.uri = o.optString("uri", null); x.tag = o.optString("tag", null); x.size = o.optLong("size", -1);
+        x.hls = o.optBoolean("hls", false);
         int s = o.getInt("status"); x.status = s == 8 || s == 16 ? s : 4; x.reason = o.optInt("reason");
         x.done = s == 8 ? x.size : part(x).length();
+        if (x.hls && s != 8) { x.status = 4; x.done = 0; }
         jobs.put(x.id, x);
       }
     } catch (JSONException ignored) {}
@@ -221,7 +278,7 @@ public class Engine extends CordovaPlugin {
 
   private JSONObject json(Job x) throws JSONException {
     return new JSONObject().put("id", x.id).put("url", x.url).put("name", x.name).put("agent", x.agent)
-      .put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag)
+      .put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag).put("hls", x.hls)
       .put("size", x.size).put("done", x.done).put("status", x.status).put("reason", x.reason);
   }
 
@@ -257,19 +314,34 @@ public class Engine extends CordovaPlugin {
     saveJobs(); cb.success();
   }
 
+  private static boolean isHls(String url) {
+    String p = Uri.parse(url).getPath();
+    return (p != null && p.toLowerCase().endsWith(".m3u8"));
+  }
+
   private void download(String url, String agent, String disposition, String mime, String referer) {
     if (!url.startsWith("http")) return;
     loadJobs();
     Job x = new Job();
     x.id = System.currentTimeMillis(); x.url = url; x.referer = referer;
     x.agent = agent != null ? agent : System.getProperty("http.agent");
-    String name = URLUtil.guessFileName(url, disposition, mime);
-    String last = Uri.parse(url).getLastPathSegment();
-    if (name.endsWith(".bin") && last != null && last.matches("(?i).+\\.(apk|xapk|apks|zip|rar|pdf|mp4|mkv|mp3|jpg|png)")) name = last;
-    x.name = name;
-    String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.') + 1).toLowerCase());
-    if (name.toLowerCase().endsWith(".apk")) type = "application/vnd.android.package-archive";
-    x.mime = type != null ? type : mime != null ? mime : "application/octet-stream";
+    x.hls = isHls(url);
+    if (x.hls) {
+      String p = Uri.parse(url).getPath();
+      String nm = p == null ? "video" : p.substring(p.lastIndexOf('/') + 1);
+      nm = nm.replaceAll("(?i)\\.m3u8$", "");
+      if (nm.isEmpty()) nm = "video";
+      x.name = nm + ".ts";
+      x.mime = "video/mp2t";
+    } else {
+      String name = URLUtil.guessFileName(url, disposition, mime);
+      String last = Uri.parse(url).getLastPathSegment();
+      if (name.endsWith(".bin") && last != null && last.matches("(?i).+\\.(apk|xapk|apks|zip|rar|pdf|mp4|mkv|mp3|jpg|png)")) name = last;
+      x.name = name;
+      String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.') + 1).toLowerCase());
+      if (name.toLowerCase().endsWith(".apk")) type = "application/vnd.android.package-archive";
+      x.mime = type != null ? type : mime != null ? mime : "application/octet-stream";
+    }
     jobs.put(x.id, x);
     start(x); saveJobs();
   }
@@ -281,6 +353,7 @@ public class Engine extends CordovaPlugin {
   }
 
   private void fetch(Job x, int turn) {
+    if (x.hls) { fetchHls(x, turn); return; }
     synchronized (x) {
       if (turn != x.turn) return;
       HttpURLConnection c = null;
@@ -326,6 +399,176 @@ public class Engine extends CordovaPlugin {
       }
       saveJobs();
     }
+  }
+
+  // ── تنزيل HLS: نجيب قائمة التشغيل، نختار أعلى جودة، نحمل المقاطع ونجمعها في ملف .ts ──
+  static class Seg { String url; long start = -1, len = -1; }
+
+  private String getText(String url, Job x) throws IOException {
+    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+    try {
+      c.setConnectTimeout(15000); c.setReadTimeout(20000);
+      c.setRequestProperty("User-Agent", x.agent);
+      c.setRequestProperty("Accept", "*/*");
+      if (x.referer != null) c.setRequestProperty("Referer", x.referer);
+      String cookie = CookieManager.getInstance().getCookie(url);
+      if (cookie != null) c.setRequestProperty("Cookie", cookie);
+      int code = c.getResponseCode();
+      if (code != 200) throw new IOException("HTTP " + code);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      try (InputStream in = c.getInputStream()) {
+        byte[] buf = new byte[16384];
+        for (int n; (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); if (out.size() > 4 * 1024 * 1024) break; }
+      }
+      return out.toString("UTF-8");
+    } finally { c.disconnect(); }
+  }
+
+  private byte[] fetchBytes(String url, Job x, long start, long len) throws IOException {
+    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+    try {
+      c.setConnectTimeout(15000); c.setReadTimeout(30000);
+      c.setRequestProperty("User-Agent", x.agent);
+      c.setRequestProperty("Accept-Encoding", "identity");
+      if (x.referer != null) c.setRequestProperty("Referer", x.referer);
+      String cookie = CookieManager.getInstance().getCookie(url);
+      if (cookie != null) c.setRequestProperty("Cookie", cookie);
+      if (start >= 0 && len > 0) c.setRequestProperty("Range", "bytes=" + start + "-" + (start + len - 1));
+      int code = c.getResponseCode();
+      if (code != 200 && code != 206) throw new IOException("HTTP " + code);
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
+      try (InputStream in = c.getInputStream()) {
+        byte[] buf = new byte[65536];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+      }
+      return out.toByteArray();
+    } finally { c.disconnect(); }
+  }
+
+  private static String attr(String line, String name) {
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)" + name + "=(\"([^\"]*)\"|[^,]*)").matcher(line);
+    if (!m.find()) return null;
+    String v = m.group(2) != null ? m.group(2) : m.group(1);
+    return v == null ? null : v.trim();
+  }
+
+  private static String resolve(String base, String rel) {
+    try { return new URL(new URL(base), rel).toString(); } catch (Exception e) { return rel; }
+  }
+
+  private static byte[] hex(String s) {
+    s = s.replace("0x", "").replace("0X", "");
+    if (s.length() % 2 == 1) s = "0" + s;
+    byte[] b = new byte[s.length() / 2];
+    for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(s.substring(i * 2, i * 2 + 2), 16);
+    return b;
+  }
+
+  private static byte[] ivOf(long n) {
+    byte[] b = new byte[16];
+    for (int i = 15; i >= 0; i--) { b[i] = (byte) (n & 0xff); n >>= 8; }
+    return b;
+  }
+
+  private static byte[] decrypt(byte[] data, byte[] key, byte[] iv) throws Exception {
+    Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+    c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new IvParameterSpec(iv));
+    return c.doFinal(data);
+  }
+
+  private void fetchHls(Job x, int turn) {
+    File file = part(x);
+    try {
+      file.delete();
+      x.status = 2; x.size = -1; x.done = 0;
+      String base = x.url;
+      String text = getText(base, x);
+      if (turn != x.turn) return;
+      // قائمة رئيسية: نختار أعلى BANDWIDTH
+      if (text.contains("#EXT-X-STREAM-INF")) {
+        String[] lines = text.split("\\r?\\n");
+        long best = -1; String pick = null;
+        for (int i = 0; i < lines.length; i++) {
+          String l = lines[i].trim();
+          if (!l.startsWith("#EXT-X-STREAM-INF")) continue;
+          long bw = 0; String b = attr(l, "BANDWIDTH");
+          try { if (b != null) bw = Long.parseLong(b); } catch (Exception ignored) {}
+          for (int j = i + 1; j < lines.length; j++) {
+            String u = lines[j].trim();
+            if (u.isEmpty() || u.startsWith("#")) continue;
+            if (bw > best) { best = bw; pick = u; }
+            break;
+          }
+        }
+        if (pick == null) throw new IOException("no variant");
+        base = resolve(x.url, pick);
+        text = getText(base, x);
+      }
+      if (turn != x.turn) return;
+      if (!text.contains("#EXTINF")) throw new IOException("not a media playlist");
+
+      List<Seg> segs = new ArrayList<>();
+      String keyUri = null, ivHex = null, mapUri = null;
+      long seq = 0, pendStart = -1, pendLen = -1;
+      for (String raw : text.split("\\r?\\n")) {
+        String l = raw.trim();
+        if (l.isEmpty()) continue;
+        if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+          try { seq = Long.parseLong(l.substring(l.indexOf(':') + 1).trim()); } catch (Exception ignored) {}
+        } else if (l.startsWith("#EXT-X-KEY:")) {
+          String m = attr(l, "METHOD");
+          if (m == null || m.equalsIgnoreCase("NONE")) { keyUri = null; ivHex = null; }
+          else if (m.equalsIgnoreCase("AES-128")) { keyUri = resolve(base, attr(l, "URI")); ivHex = attr(l, "IV"); }
+          else throw new IOException("unsupported encryption");
+        } else if (l.startsWith("#EXT-X-MAP:")) {
+          mapUri = resolve(base, attr(l, "URI"));
+        } else if (l.startsWith("#EXT-X-BYTERANGE:")) {
+          String r = l.substring(l.indexOf(':') + 1).trim();
+          int at = r.indexOf('@');
+          try {
+            pendLen = Long.parseLong((at < 0 ? r : r.substring(0, at)).trim());
+            pendStart = at < 0 ? -1 : Long.parseLong(r.substring(at + 1).trim());
+          } catch (Exception ignored) {}
+        } else if (!l.startsWith("#")) {
+          Seg s = new Seg();
+          s.url = resolve(base, l);
+          s.start = pendStart; s.len = pendLen;
+          if (pendStart < 0 && pendLen > 0 && !segs.isEmpty()) s.start = segs.get(segs.size() - 1).start + segs.get(segs.size() - 1).len;
+          pendStart = -1; pendLen = -1;
+          segs.add(s);
+        }
+      }
+      if (segs.isEmpty()) throw new IOException("empty playlist");
+
+      byte[] key = null; String keyLoaded = null;
+      try (OutputStream out = new FileOutputStream(file, true)) {
+        if (mapUri != null) {
+          byte[] init = fetchBytes(mapUri, x, -1, -1);
+          out.write(init); x.done += init.length;
+        }
+        for (int i = 0; i < segs.size(); i++) {
+          if (turn != x.turn) return;
+          Seg sg = segs.get(i);
+          byte[] data = fetchBytes(sg.url, x, sg.start, sg.len);
+          if (keyUri != null) {
+            if (key == null || !keyUri.equals(keyLoaded)) { key = fetchBytes(keyUri, x, -1, -1); keyLoaded = keyUri; }
+            byte[] iv = ivHex != null ? hex(ivHex) : ivOf(seq + i);
+            data = decrypt(data, key, iv);
+          }
+          out.write(data);
+          x.done += data.length;
+        }
+      }
+      if (turn != x.turn) return;
+      if (x.done <= 0) throw new IOException("empty");
+      publish(x, file);
+      x.size = x.done; x.status = 8;
+      cordova.getActivity().runOnUiThread(() -> android.widget.Toast.makeText(cordova.getActivity(), "اكتمل تنزيل " + x.name, android.widget.Toast.LENGTH_SHORT).show());
+    } catch (Exception e) {
+      if (turn != x.turn) return;
+      x.reason = 1004; x.status = 16;
+    }
+    saveJobs();
   }
 
   private void publish(Job x, File file) throws IOException {
@@ -381,7 +624,7 @@ public class Engine extends CordovaPlugin {
     android.widget.Toast.makeText(cordova.getActivity(), "جاري فحص الفيديو…", android.widget.Toast.LENGTH_SHORT).show();
     cordova.getThreadPool().execute(() -> {
       List<java.util.concurrent.Callable<Long>> checks = new ArrayList<>();
-      for (String url : urls) checks.add(() -> videoSize(url, agent, page));
+      for (String url : urls) checks.add(() -> isHls(url) ? -1L : videoSize(url, agent, page));
       long[] sizes = new long[urls.size()];
       Arrays.fill(sizes, -1);
       try {
@@ -394,11 +637,13 @@ public class Engine extends CordovaPlugin {
       Set<String> seen = new HashSet<>();
       for (int i = 0; i < sizes.length; i++) {
         String url = urls.get(i), file = String.valueOf(Uri.parse(url).getLastPathSegment());
+        boolean hls = isHls(url);
         // نفس الاسم ونفس الحجم = نفس الفيديو من رابط مختلف
         if (sizes[i] > 0 && !seen.add(file + ":" + sizes[i])) continue;
         java.util.regex.Matcher q = java.util.regex.Pattern.compile("(?i)(?<![0-9])(2160|1440|1080|720|480|360|240|144)p").matcher(url);
-        String quality = q.find() ? q.group(1) + "p" : "جودة غير معروفة";
-        String size = sizes[i] > 0 ? String.format(Locale.US, "%.1f MB", sizes[i] / 1048576.0) : "حجم غير معروف";
+        String quality = q.find() ? q.group(1) + "p" : (hls ? "HLS" : "جودة غير معروفة");
+        String size = hls ? "بث متقطع — بيتجمع في ملف واحد"
+          : (sizes[i] > 0 ? String.format(Locale.US, "%.1f MB", sizes[i] / 1048576.0) : "حجم غير معروف");
         found.add(url);
         names.add(quality + " — " + size + "\n" + file);
       }
