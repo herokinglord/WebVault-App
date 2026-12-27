@@ -379,4 +379,61 @@ document.addEventListener('deviceready', () => {
     checked.add(key);
     if (confirm('⚠️ تحذير: ' + h + '\n' + found.join('\n') + '\n\nترجع للصفحة السابقة؟')) call('back');
   }, 1000);
+
+  // مزيد من المميزات
+  theme.textContent += '[data-do=home]{background:radial-gradient(circle at top,#0f7d86,#0a1a20 75%);border:1px solid #19e6d0;border-radius:18px 18px 10px 10px}';
+
+  const needPage = () => {
+    if (tab().url) return tab().url;
+    alert('افتح صفحة الأول');
+  };
+  const translate = () => {
+    const u = needPage();
+    if (u) open('https://translate.google.com/translate?sl=auto&tl=ar&u=' + encodeURIComponent(u));
+  };
+  const summarize = () => {
+    const u = needPage();
+    if (u) open('https://www.perplexity.ai/search?q=' + encodeURIComponent('لخص هذه الصفحة بالعربي: ' + u));
+  };
+  const clean = async () => {
+    if (!confirm('مسح الكوكيز والذاكرة المؤقتة والسجل؟')) return;
+    await call('clear');
+    hist = []; store();
+    alert('تم التنظيف');
+  };
+  const speed = async () => {
+    S.noImg = !S.noImg; save();
+    await call('images', S.noImg);
+    alert(S.noImg ? 'وضع السرعة شغال: الصور متوقفة' : 'وضع السرعة متوقف: الصور رجعت');
+  };
+  function privacy() {
+    const h = host(tab().url);
+    panel();
+    row(['العودة', show]);
+    row([S.on ? 'منع التتبع والإعلانات: شغال ✓' : 'منع التتبع والإعلانات: متوقف', () => { S.on = !S.on; save(); protect(); shield(); privacy(); }]);
+    if (h) row([(S.off.includes(h) ? 'تفعيل' : 'إيقاف') + ' الحماية لموقع ' + h, () => {
+      S.off = S.off.includes(h) ? S.off.filter(x => x !== h) : [...S.off, h]; save(); protect(); privacy(); }]);
+    row(['مسح الكوكيز والسجل', clean]);
+  }
+
+  const homeBeforeMore = home;
+  home = () => {
+    homeBeforeMore();
+    const card = make($('page'), 'div', '', 'card');
+    make(card, 'h3', '✨ مزيد من المميزات');
+    const g = make(card, 'div', '', 'grid');
+    tile(g, '⚡\nوضع السرعة', speed);
+    tile(g, '🔒\nالخصوصية', privacy);
+    tile(g, '🌐\nترجمة الصفحة', translate);
+    tile(g, '🤖\nتلخيص AI', summarize);
+    tile(g, '🧹\nتنظيف البيانات', clean);
+  };
+  const menuBeforeMore = actions.menu;
+  actions.menu = () => {
+    menuBeforeMore();
+    row(['🌐 ترجمة الصفحة', translate]);
+    row(['🤖 تلخيص الصفحة بالذكاء الاصطناعي', summarize]);
+    row(['🔒 مركز الخصوصية', privacy]);
+  };
+  if (!tab().url) show();
 });
