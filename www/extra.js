@@ -168,7 +168,7 @@ document.addEventListener('deviceready', () => {
     const filters = make($('page'), 'div', '', 'grid');
     filters.style.marginBottom = '12px';
     const list = make($('page'), 'div');
-    const isVideo = n => /\.(mp4|mkv|webm|m4v|mov)$/i.test(n), isAudio = n => /\.(mp3|m4a|wav|ogg|aac)$/i.test(n);
+    const isVideo = n => /\.(mp4|mkv|webm|m4v|mov|ts)$/i.test(n), isAudio = n => /\.(mp3|m4a|wav|ogg|aac)$/i.test(n);
     const kinds = {
       'الكل': () => true,
       'الفيديوهات': d => isVideo(d.name),
@@ -185,7 +185,7 @@ document.addEventListener('deviceready', () => {
     const mark = () => [...filters.children].forEach(b => b.textContent = (b.textContent.replace('✓ ', '') === kind ? '✓ ' : '') + b.textContent.replace('✓ ', ''));
     mark();
     const mb = n => (n / 1048576).toFixed(1) + ' MB';
-    const icon = n => /\.(mp4|mkv|webm)$/i.test(n) ? '🎬' : /\.(mp3|m4a|wav)$/i.test(n) ? '🎵' : /\.(jpe?g|png|gif|webp)$/i.test(n) ? '🖼' : /\.apk$/i.test(n) ? '📦' : '📄';
+    const icon = n => /\.(mp4|mkv|webm|ts)$/i.test(n) ? '🎬' : /\.(mp3|m4a|wav)$/i.test(n) ? '🎵' : /\.(jpe?g|png|gif|webp)$/i.test(n) ? '🖼' : /\.apk$/i.test(n) ? '📦' : '📄';
     let before = '', all = [];
     const render = () => {
         const items = all.filter(kinds[kind]);
