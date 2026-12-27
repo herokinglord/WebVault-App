@@ -179,7 +179,7 @@ document.addEventListener('deviceready', () => {
         items.forEach(d => {
           const card = make(list, 'div', '', 'card');
           make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
-          const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً (بانتظار الشبكة)', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
+          const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
           make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
           if (d.status === 16) {
             const why = d.reason === 404 ? 'الرابط غير موجود (404)' : d.reason === 403 ? 'الموقع رفض التنزيل (403)'
@@ -193,7 +193,9 @@ document.addEventListener('deviceready', () => {
           }
           const g = make(card, 'div', '', 'grid');
           if (d.status === 8) tile(g, 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
-          if (d.status === 16) tile(g, 'إعادة', async () => { await call('dlremove', d.id); call('dlstart', d.url); });
+          if (d.status === 1 || d.status === 2) tile(g, '⏸ إيقاف', () => call('dlpause', d.id));
+          if (d.status === 4) tile(g, '▶ استئناف', () => call('dlresume', d.id));
+          if (d.status === 16) tile(g, 'إعادة', () => call('dlresume', d.id));
           tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
             if (confirm('حذف الملف؟')) call('dlremove', d.id);
           });
