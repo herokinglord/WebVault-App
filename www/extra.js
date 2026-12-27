@@ -74,7 +74,7 @@ document.addEventListener('deviceready', () => {
     row(['تغيير الاسم', () => { const n = prompt('الاسم', f.name); if (n) f.name = n; save(); show(); }]);
     (S.folders || []).filter(x => x !== f.folder).forEach(x => row(['نقل إلى: ' + x, () => { f.folder = x; save(); show(); }]));
     if (f.folder) row(['إخراج من المجلد', () => { f.folder = ''; save(); show(); }]);
-    row(['حذف', () => { if (prompt('اكتب "حذف" للتأكيد') !== 'حذف') return; S.favs.splice(S.favs.indexOf(f), 1); save(); show(); }]);
+    row(['حذف', () => { if (!confirm('حذف الموقع؟')) return; S.favs.splice(S.favs.indexOf(f), 1); save(); show(); }]);
     row(['العودة', show]);
   }
 
@@ -92,7 +92,7 @@ document.addEventListener('deviceready', () => {
       if (folder && !q) tile(grid, '← رجوع', () => { folder = ''; show(); });
       if (!folder && !q) (S.folders || []).forEach(x => tile(grid, '📁 ' + x, () => {
         if (!editing) { folder = x; return show(); }
-        if (prompt('لحذف المجلد اكتب "حذف"') !== 'حذف') return;
+        if (!confirm('حذف المجلد؟ المواقع اللي فيه هتفضل')) return;
         S.favs.forEach(f => { if (f.folder === x) f.folder = ''; });
         S.folders = S.folders.filter(y => y !== x); save(); show();
       }));
@@ -194,7 +194,7 @@ document.addEventListener('deviceready', () => {
           if (d.status === 8) tile(g, 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
           if (d.status === 16) tile(g, 'إعادة', async () => { await call('dlremove', d.id); call('dlstart', d.url); });
           tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
-            if (prompt('سيتم حذف الملف. اكتب "حذف" للتأكيد') === 'حذف') call('dlremove', d.id);
+            if (confirm('حذف الملف؟')) call('dlremove', d.id);
           });
         });
       }
@@ -257,12 +257,15 @@ document.addEventListener('deviceready', () => {
   [data-do=reload]::after{content:'تحديث'}[data-do=home]::after{content:'الرئيسية'}
   [data-do=menu]::after{content:'القائمة'}
   .brand{text-align:center;margin-bottom:12px;font-size:30px;font-weight:700;text-shadow:0 0 14px #00e5ff}
+  .brand .dev{font-size:22px;font-weight:900;margin-top:6px;color:#fff;text-shadow:0 1px 0 #19e6d0,0 2px 0 #0fb5b0,0 3px 0 #087a85,0 4px 0 #044653,0 6px 12px #00e5ff66}
   .brand small{display:block;font-size:13px;font-weight:400;text-shadow:none}`;
   const dash = home;
   home = () => {
     const brand = make($('page'), 'div', '🛡 WebVault', 'brand');
     brand.dir = 'ltr';
     make(brand, 'small', 'تصفح آمن وخفيف').dir = 'rtl';
+    const dev = make(brand, 'div', 'المطور محمد جمال', 'dev');
+    dev.dir = 'rtl';
     dash();
   };
   if (!tab().url) show();
@@ -300,4 +303,36 @@ document.addEventListener('deviceready', () => {
     [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove());
     row(['🔍 محرك البحث: ' + engine(), chooseEngine]);
   };
+
+  // اختيار محرك البحث داخل شريط البحث
+  theme.textContent += '#engine{position:relative;min-width:38px;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid #2b6672;background:#12303a;font-weight:700}#engine select{position:absolute;inset:0;width:100%;opacity:0}';
+  const box = document.createElement('span');
+  box.id = 'engine';
+  const letter = make(box, 'span');
+  const select = make(box, 'select');
+  Object.keys(searchers).forEach(name => make(select, 'option', name).value = name);
+  $('address').before(box);
+  select.onchange = () => {
+    S.engine = select.value; save(); sync();
+    const text = $('address').value.trim();
+    if (text && text !== tab().url) open(text);
+  };
+  function sync() {
+    select.value = engine();
+    letter.textContent = engine()[0] + '▾';
+    // تحديث عدد قواعد الحجب في اللوحة بعد تحميلها
+    document.querySelectorAll('.line').forEach(l => {
+      if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('ar-EG');
+    });
+  }
+  sync();
+  setInterval(sync, 1500);
+
+  // الزر داخل مربع البحث
+  theme.textContent += '#searchbox{position:relative;flex:1;min-width:0;display:flex}#searchbox #address{width:100%;padding-right:46px}#searchbox #engine{position:absolute;right:3px;top:3px;bottom:3px;min-height:0;min-width:40px}';
+  const searchbox = document.createElement('span');
+  searchbox.id = 'searchbox';
+  $('address').before(searchbox);
+  searchbox.append($('address'), box);
+  $('address').placeholder = 'ابحث…';
 });
