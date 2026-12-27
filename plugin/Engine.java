@@ -18,7 +18,7 @@ import java.util.*;
 
 /** محرك التصفح: WebView أصلي لكل تبويب مع حجب الطلبات قبل تحميلها */
 public class Engine extends CordovaPlugin {
-  static class Tab { WebView web; volatile String host = ""; int blocked; }
+  static class Tab { WebView web; volatile String host = ""; int blocked; final Map<String, String> videos = Collections.synchronizedMap(new LinkedHashMap<>()); }
   private final Map<Integer, Tab> tabs = new HashMap<>();
   private volatile Set<String> block = new HashSet<>(), third = new HashSet<>(), allow = new HashSet<>(), off = new HashSet<>();
   private volatile boolean enabled = true;
@@ -26,6 +26,7 @@ public class Engine extends CordovaPlugin {
   private int current, top, bottom;
   private boolean visible, noImages;
   private View full;
+  private android.widget.TextView videoButton;
   private android.widget.ProgressBar loading;
   private WebChromeClient.CustomViewCallback fullDone;
 
@@ -82,6 +83,7 @@ public class Engine extends CordovaPlugin {
     float d = cordova.getActivity().getResources().getDisplayMetrics().density;
     Tab now = tabs.get(current);
     showProgress(visible && now != null ? now.web.getProgress() : 100);
+    showVideoButton();
     for (Map.Entry<Integer, Tab> e : tabs.entrySet()) {
       WebView w = e.getValue().web; boolean on = visible && e.getKey() == current;
       FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) w.getLayoutParams();
@@ -104,6 +106,12 @@ public class Engine extends CordovaPlugin {
     CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
     w.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+        String path = r.getUrl().getPath(), from = r.getUrl().getHost();
+        if (path != null && from != null && path.matches("(?i).*\\.(mp4|webm|m4v|mov)") && !matches(block, from) && !matches(third, from)
+            && !t.host.contains("youtube") && t.videos.size() < 20) {
+          t.videos.put(from + path, r.getUrl().toString());
+          v.post(() -> showVideoButton());
+        }
         if (!enabled || r.isForMainFrame() || off.contains(t.host)) return null;
         String h = r.getUrl().getHost();
         if (h == null || matches(allow, h) || !(matches(block, h) || (matches(third, h) && !site(h).equals(site(t.host))))) return null;
@@ -121,7 +129,7 @@ public class Engine extends CordovaPlugin {
         return true;
       }
       @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) {
-        String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; emit("page", id, url, 0);
+        String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; t.videos.clear(); showVideoButton(); emit("page", id, url, 0);
       }
       @Override public void onLoadResource(WebView v, String url) {
         if (!enabled || off.contains(t.host)) return;
@@ -328,6 +336,7 @@ public class Engine extends CordovaPlugin {
     android.content.ContentResolver r = cordova.getActivity().getContentResolver();
     android.content.ContentValues v = new android.content.ContentValues();
     v.put("_display_name", x.name); v.put("mime_type", x.mime); v.put("is_pending", 1);
+    v.put("relative_path", "Download/WebVault");
     Uri uri = r.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
     if (uri == null) throw new IOException();
     try (InputStream in = new FileInputStream(file); OutputStream out = r.openOutputStream(uri)) {
@@ -336,6 +345,99 @@ public class Engine extends CordovaPlugin {
     } catch (IOException e) { r.delete(uri, null, null); throw e; }
     v.clear(); v.put("is_pending", 0); r.update(uri, v, null, null);
     x.uri = uri.toString(); file.delete();
+  }
+
+  private void showVideoButton() {
+    Tab t = tabs.get(current);
+    boolean on = visible && t != null && !t.videos.isEmpty();
+    float d = cordova.getActivity().getResources().getDisplayMetrics().density;
+    if (videoButton == null) {
+      if (!on) return;
+      videoButton = new android.widget.TextView(cordova.getActivity());
+      videoButton.setGravity(android.view.Gravity.CENTER);
+      videoButton.setTextColor(0xFFFFFFFF); videoButton.setTextSize(20);
+      android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+      circle.setShape(android.graphics.drawable.GradientDrawable.OVAL); circle.setColor(0xFF0FB5A6);
+      videoButton.setBackground(circle); videoButton.setElevation(8 * d);
+      videoButton.setOnClickListener(x -> chooseVideo());
+      FrameLayout.LayoutParams p = new FrameLayout.LayoutParams((int) (58 * d), (int) (58 * d), android.view.Gravity.BOTTOM | android.view.Gravity.LEFT);
+      p.leftMargin = (int) (16 * d); p.bottomMargin = (int) ((bottom + 16) * d);
+      ((ViewGroup) webView.getView().getParent()).addView(videoButton, p);
+    }
+    videoButton.setVisibility(on ? View.VISIBLE : View.GONE);
+    if (on) { videoButton.setText("\u2B07 " + t.videos.size()); videoButton.bringToFront(); }
+  }
+
+  private boolean choosing;
+
+  // يفحص حجم كل فيديو في الخلفية، ويحذف المكرر، ثم يعرض القائمة
+  private void chooseVideo() {
+    Tab t = tabs.get(current);
+    if (t == null || choosing) return;
+    List<String> urls;
+    synchronized (t.videos) { urls = new ArrayList<>(t.videos.values()); }
+    String page = t.web.getUrl(), title = t.web.getTitle(), agent = t.web.getSettings().getUserAgentString();
+    choosing = true;
+    android.widget.Toast.makeText(cordova.getActivity(), "جاري فحص الفيديو…", android.widget.Toast.LENGTH_SHORT).show();
+    cordova.getThreadPool().execute(() -> {
+      List<java.util.concurrent.Callable<Long>> checks = new ArrayList<>();
+      for (String url : urls) checks.add(() -> videoSize(url, agent, page));
+      long[] sizes = new long[urls.size()];
+      Arrays.fill(sizes, -1);
+      try {
+        List<java.util.concurrent.Future<Long>> results = cordova.getThreadPool().invokeAll(checks, 8, java.util.concurrent.TimeUnit.SECONDS);
+        for (int i = 0; i < sizes.length; i++)
+          try { sizes[i] = results.get(i).get(); } catch (Exception ignored) {}
+      } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+
+      List<String> found = new ArrayList<>(), names = new ArrayList<>();
+      Set<String> seen = new HashSet<>();
+      for (int i = 0; i < sizes.length; i++) {
+        String url = urls.get(i), file = String.valueOf(Uri.parse(url).getLastPathSegment());
+        // نفس الاسم ونفس الحجم = نفس الفيديو من رابط مختلف
+        if (sizes[i] > 0 && !seen.add(file + ":" + sizes[i])) continue;
+        java.util.regex.Matcher q = java.util.regex.Pattern.compile("(?i)(?<![0-9])(2160|1440|1080|720|480|360|240|144)p").matcher(url);
+        String quality = q.find() ? q.group(1) + "p" : "جودة غير معروفة";
+        String size = sizes[i] > 0 ? String.format(Locale.US, "%.1f MB", sizes[i] / 1048576.0) : "حجم غير معروف";
+        found.add(url);
+        names.add(quality + " — " + size + "\n" + file);
+      }
+      cordova.getActivity().runOnUiThread(() -> {
+        choosing = false;
+        if (cordova.getActivity().isFinishing() || tabs.get(current) != t || !visible) return;
+        new android.app.AlertDialog.Builder(cordova.getActivity())
+          .setTitle(title == null || title.isEmpty() ? "تحميل الفيديو" : title)
+          .setItems(names.toArray(new String[0]), (dialog, i) -> {
+            download(found.get(i), agent, null, "video/mp4", page);
+            android.widget.Toast.makeText(cordova.getActivity(), "بدأ التنزيل", android.widget.Toast.LENGTH_SHORT).show();
+          })
+          .setNegativeButton("إلغاء", null)
+          .show();
+      });
+    });
+  }
+
+  // يطلب أول بايت فقط، ويقرأ الحجم الكلي من رد الخادم
+  private long videoSize(String url, String agent, String referer) {
+    HttpURLConnection c = null;
+    try {
+      c = (HttpURLConnection) new URL(url).openConnection();
+      c.setConnectTimeout(5000); c.setReadTimeout(5000);
+      c.setRequestProperty("User-Agent", agent);
+      c.setRequestProperty("Accept-Encoding", "identity");
+      c.setRequestProperty("Range", "bytes=0-0");
+      if (referer != null) c.setRequestProperty("Referer", referer);
+      String cookie = CookieManager.getInstance().getCookie(url);
+      if (cookie != null) c.setRequestProperty("Cookie", cookie);
+      int code = c.getResponseCode();
+      if (code == 200) return c.getContentLengthLong();
+      String range = c.getHeaderField("Content-Range");
+      if (code == 206 && range != null) return Long.parseLong(range.substring(range.lastIndexOf('/') + 1).trim());
+    } catch (Exception ignored) {
+    } finally {
+      if (c != null) c.disconnect();
+    }
+    return -1;
   }
 
   private void showProgress(int p) {
