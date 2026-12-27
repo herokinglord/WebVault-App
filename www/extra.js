@@ -139,6 +139,7 @@ document.addEventListener('deviceready', () => {
     make(tools, 'h3', 'أدوات المتصفح');
     const g = make(tools, 'div', '', 'grid');
     tile(g, '📊\nالتنزيلات', showDownloads);
+    tile(g, '🛡\nفحص موقع', checkSite);
     tile(g, '🕘\nالسجل', showHistory);
     tile(g, '🗂\nالتبويبات', () => actions.tabs());
     tile(g, '⚙️ الإعدادات', () => actions.menu());
@@ -335,4 +336,47 @@ document.addEventListener('deviceready', () => {
   $('address').before(searchbox);
   searchbox.append($('address'), box);
   $('address').placeholder = 'ابحث…';
+
+  // فحص المواقع
+  function checkSite() {
+    let u = tab().url || (prompt('اكتب رابط الموقع') || '').trim();
+    if (!u) return;
+    if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    const h = host(u);
+    if (!h) return alert('الرابط غير صحيح');
+    const warnings = risks(u);
+    panel();
+    row(['العودة', show]);
+    const card = make($('page'), 'div', '', 'card');
+    make(card, 'h3', h).dir = 'ltr';
+    if (!warnings.length) make(card, 'div', 'مفيش علامات خطر واضحة، لكن ده مش ضمان إنه آمن.');
+    warnings.forEach(w => make(card, 'div', '⚠️ ' + w));
+    row(['فحص في VirusTotal', () => open('https://www.virustotal.com/gui/domain/' + h)]);
+    row(['فحص Google للتصفح الآمن', () => open('https://transparencyreport.google.com/safe-browsing/search?url=' + encodeURIComponent(h))]);
+  }
+  const menuBeforeCheck = actions.menu;
+  actions.menu = () => {
+    menuBeforeCheck();
+    row(['🛡 فحص الموقع', checkSite]);
+  };
+
+  // الفحص التلقائي
+  function risks(u) {
+    const h = host(u), list = [];
+    if (/^http:/i.test(u)) list.push('الاتصال غير مشفر (http)');
+    if (/^\d+(\.\d+){3}$/.test(h)) list.push('العنوان رقم IP بدل اسم موقع');
+    if (h.includes('xn--')) list.push('الاسم فيه حروف ممكن تقلد موقع معروف');
+    if (/1xbet|melbet|linebet|mostbet|casino/i.test(h)) list.push('موقع مراهنات');
+    if (h.split('.').length > 4) list.push('اسم فيه أجزاء كتير بشكل مريب');
+    return list;
+  }
+  const checked = new Set();
+  setInterval(() => {
+    const u = tab().url, h = host(u);
+    if (!h) return;
+    const found = risks(u), key = h + found.join();
+    if (!found.length || checked.has(key)) return;
+    checked.add(key);
+    if (confirm('⚠️ تحذير: ' + h + '\n' + found.join('\n') + '\n\nترجع للصفحة السابقة؟')) call('back');
+  }, 1000);
 });
