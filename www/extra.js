@@ -165,16 +165,30 @@ document.addEventListener('deviceready', () => {
       const u = (prompt('رابط الملف') || '').trim();
       if (/^https?:\/\//i.test(u)) call('dlstart', u);
     }]);
+    const filters = make($('page'), 'div', '', 'grid');
+    filters.style.marginBottom = '12px';
     const list = make($('page'), 'div');
+    const isVideo = n => /\.(mp4|mkv|webm|m4v|mov)$/i.test(n), isAudio = n => /\.(mp3|m4a|wav|ogg|aac)$/i.test(n);
+    const kinds = {
+      'الكل': () => true,
+      'الفيديوهات': d => isVideo(d.name),
+      'الصوتيات': d => isAudio(d.name),
+      'الملفات': d => !isVideo(d.name) && !isAudio(d.name),
+      'قيد التحميل': d => d.status !== 8 && d.status !== 16,
+      'المكتملة': d => d.status === 8
+    };
+    let kind = 'الكل';
+    Object.keys(kinds).forEach(name => {
+      const b = make(filters, 'button', name);
+      b.onclick = () => { kind = name; mark(); render(); };
+    });
+    const mark = () => [...filters.children].forEach(b => b.textContent = (b.textContent.replace('✓ ', '') === kind ? '✓ ' : '') + b.textContent.replace('✓ ', ''));
+    mark();
     const mb = n => (n / 1048576).toFixed(1) + ' MB';
     const icon = n => /\.(mp4|mkv|webm)$/i.test(n) ? '🎬' : /\.(mp3|m4a|wav)$/i.test(n) ? '🎵' : /\.(jpe?g|png|gif|webp)$/i.test(n) ? '🖼' : /\.apk$/i.test(n) ? '📦' : '📄';
-    let before = '';
-    const draw = async () => {
-      if (!list.isConnected) return;
-      const items = (await call('downloads')).sort((a, b) => b.id - a.id);
-      const now = JSON.stringify(items);
-      if (now !== before && list.isConnected) {
-        before = now;
+    let before = '', all = [];
+    const render = () => {
+        const items = all.filter(kinds[kind]);
         list.textContent = items.length ? '' : 'لا توجد تنزيلات.';
         items.forEach(d => {
           const card = make(list, 'div', '', 'card');
@@ -200,6 +214,14 @@ document.addEventListener('deviceready', () => {
             if (confirm('حذف الملف؟')) call('dlremove', d.id);
           });
         });
+    };
+    const draw = async () => {
+      if (!list.isConnected) return;
+      all = (await call('downloads')).sort((a, b) => b.id - a.id);
+      const now = JSON.stringify(all);
+      if (now !== before && list.isConnected) {
+        before = now;
+        render();
       }
       setTimeout(draw, 1000);
     };
@@ -452,6 +474,14 @@ document.addEventListener('deviceready', () => {
     dlButton.hidden = !pending.size && !finished;
     dlButton.textContent = pending.size ? '⬇ ' + pending.size : '✅⬇';
   }, 1000);
+
+  // زر التنزيلات في شريط التنقل
+  const dlTab = document.createElement('button');
+  dlTab.textContent = '⬇';
+  dlTab.dataset.tab = 'downloads';
+  dlTab.onclick = e => { e.stopPropagation(); showDownloads(); };
+  document.querySelector('nav').insertBefore(dlTab, document.querySelector('nav [data-do=menu]'));
+  theme.textContent += "nav button[data-tab=downloads]::after{content:'التنزيلات'}";
 
   // تعديلات مراجعة الواجهة
   function about() {
