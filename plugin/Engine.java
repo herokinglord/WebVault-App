@@ -26,6 +26,7 @@ public class Engine extends CordovaPlugin {
   private int current, top, bottom;
   private boolean visible, noImages;
   private View full;
+  private android.widget.ProgressBar loading;
   private WebChromeClient.CustomViewCallback fullDone;
 
   @Override
@@ -43,17 +44,10 @@ public class Engine extends CordovaPlugin {
       for (int i = 0; i < h.length(); i++) s.add(h.getString(i));
       off = s; cb.success(); return true;
     }
-    if (action.equals("downloads")) { cordova.getThreadPool().execute(() -> listDownloads(cb)); return true; }
-    if (action.equals("dlremove")) { manager().remove(a.getLong(0)); cb.success(); return true; }
-    if (action.equals("dlstart")) { download(a.getString(0), null, null, null, null); cb.success(); return true; }
-    if (action.equals("dlopen")) {
-      try {
-        long id = a.getLong(0);
-        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-        i.setDataAndType(manager().getUriForDownloadedFile(id), manager().getMimeTypeForDownloadedFile(id));
-        i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        cordova.getActivity().startActivity(i); cb.success();
-      } catch (Exception e) { cb.error("open"); }
+    if (action.startsWith("dl") || action.equals("downloads")) {
+      cordova.getThreadPool().execute(() -> {
+        try { downloadAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); }
+      });
       return true;
     }
     cordova.getActivity().runOnUiThread(() -> {
@@ -86,6 +80,8 @@ public class Engine extends CordovaPlugin {
         break;
     }
     float d = cordova.getActivity().getResources().getDisplayMetrics().density;
+    Tab now = tabs.get(current);
+    showProgress(visible && now != null ? now.web.getProgress() : 100);
     for (Map.Entry<Integer, Tab> e : tabs.entrySet()) {
       WebView w = e.getValue().web; boolean on = visible && e.getKey() == current;
       FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) w.getLayoutParams();
@@ -149,6 +145,7 @@ public class Engine extends CordovaPlugin {
       @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); }
     });
     w.setWebChromeClient(new WebChromeClient() {
+      @Override public void onProgressChanged(WebView v, int p) { if (id == current) showProgress(p); }
       // النوافذ الجديدة: تُفتح فقط روابط نفس الموقع
       @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
         WebView.HitTestResult hit = v.getHitTestResult();
@@ -186,39 +183,175 @@ public class Engine extends CordovaPlugin {
     return t;
   }
 
-  private DownloadManager manager() { return (DownloadManager) cordova.getActivity().getSystemService(Context.DOWNLOAD_SERVICE); }
+  // مدير تنزيل خاص: إيقاف واستئناف باستخدام Range
+  static class Job {
+    long id; String url, name, agent, referer, mime, uri, tag;
+    volatile long done, size = -1; volatile int status = 1, reason, turn;
+  }
+  private final Map<Long, Job> jobs = new java.util.concurrent.ConcurrentHashMap<>();
+  private boolean loaded;
+
+  private android.content.SharedPreferences store() { return cordova.getActivity().getSharedPreferences("downloads", Context.MODE_PRIVATE); }
+  private File part(Job x) { return new File(cordova.getActivity().getExternalFilesDir(null), x.id + ".part"); }
+
+  private synchronized void loadJobs() {
+    if (loaded) return;
+    loaded = true;
+    try {
+      JSONArray list = new JSONArray(store().getString("jobs", "[]"));
+      for (int i = 0; i < list.length(); i++) {
+        JSONObject o = list.getJSONObject(i); Job x = new Job();
+        x.id = o.getLong("id"); x.url = o.getString("url"); x.name = o.getString("name");
+        x.agent = o.optString("agent", null); x.referer = o.optString("referer", null); x.mime = o.optString("mime", null);
+        x.uri = o.optString("uri", null); x.tag = o.optString("tag", null); x.size = o.optLong("size", -1);
+        int s = o.getInt("status"); x.status = s == 8 || s == 16 ? s : 4; x.reason = o.optInt("reason");
+        x.done = s == 8 ? x.size : part(x).length();
+        jobs.put(x.id, x);
+      }
+    } catch (JSONException ignored) {}
+  }
+
+  private JSONObject json(Job x) throws JSONException {
+    return new JSONObject().put("id", x.id).put("url", x.url).put("name", x.name).put("agent", x.agent)
+      .put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag)
+      .put("size", x.size).put("done", x.done).put("status", x.status).put("reason", x.reason);
+  }
+
+  private synchronized void saveJobs() {
+    JSONArray list = new JSONArray();
+    try { for (Job x : jobs.values()) list.put(json(x)); } catch (JSONException ignored) {}
+    store().edit().putString("jobs", list.toString()).apply();
+  }
+
+  private void downloadAction(String action, JSONArray a, CallbackContext cb) throws Exception {
+    loadJobs();
+    if (action.equals("downloads")) {
+      JSONArray list = new JSONArray();
+      for (Job x : jobs.values()) list.put(json(x));
+      cb.success(list); return;
+    }
+    if (action.equals("dlstart")) { download(a.getString(0), null, null, null, null); cb.success(); return; }
+    Job x = jobs.get(a.getLong(0));
+    if (x == null) { cb.error("missing"); return; }
+    if (action.equals("dlopen")) {
+      android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+      i.setDataAndType(Uri.parse(x.uri), x.mime);
+      i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      cordova.getActivity().startActivity(i);
+    } else if (action.equals("dlpause") && x.status < 4) {
+      x.turn++; x.status = 4;
+    } else if (action.equals("dlresume") && x.status != 8) {
+      start(x);
+    } else if (action.equals("dlremove")) {
+      x.turn++; jobs.remove(x.id); part(x).delete();
+      if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) {}
+    }
+    saveJobs(); cb.success();
+  }
 
   private void download(String url, String agent, String disposition, String mime, String referer) {
     if (!url.startsWith("http")) return;
+    loadJobs();
+    Job x = new Job();
+    x.id = System.currentTimeMillis(); x.url = url; x.referer = referer;
+    x.agent = agent != null ? agent : System.getProperty("http.agent");
     String name = URLUtil.guessFileName(url, disposition, mime);
     String last = Uri.parse(url).getLastPathSegment();
     if (name.endsWith(".bin") && last != null && last.matches("(?i).+\\.(apk|xapk|apks|zip|rar|pdf|mp4|mkv|mp3|jpg|png)")) name = last;
-    if (name.toLowerCase().endsWith(".apk")) mime = "application/vnd.android.package-archive";
-    DownloadManager.Request q = new DownloadManager.Request(Uri.parse(url)).setTitle(name)
-      .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-    if (mime != null) q.setMimeType(mime);
-    q.addRequestHeader("User-Agent", agent != null ? agent : System.getProperty("http.agent"));
-    if (referer != null) q.addRequestHeader("Referer", referer);
-    String cookie = CookieManager.getInstance().getCookie(url);
-    if (cookie != null) q.addRequestHeader("Cookie", cookie);
-    if (android.os.Build.VERSION.SDK_INT >= 29) q.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-    else q.setDestinationInExternalFilesDir(cordova.getActivity(), Environment.DIRECTORY_DOWNLOADS, name);
-    manager().enqueue(q);
+    x.name = name;
+    String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(name.lastIndexOf('.') + 1).toLowerCase());
+    if (name.toLowerCase().endsWith(".apk")) type = "application/vnd.android.package-archive";
+    x.mime = type != null ? type : mime != null ? mime : "application/octet-stream";
+    jobs.put(x.id, x);
+    start(x); saveJobs();
   }
 
-  private void listDownloads(CallbackContext cb) {
-    JSONArray list = new JSONArray();
-    try (android.database.Cursor c = manager().query(new DownloadManager.Query())) {
-      while (c.moveToNext()) list.put(new JSONObject()
-        .put("id", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)))
-        .put("name", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)))
-        .put("url", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)))
-        .put("status", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)))
-        .put("reason", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)))
-        .put("done", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)))
-        .put("size", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))));
-      cb.success(list);
-    } catch (Exception e) { cb.error("query"); }
+  private void start(Job x) {
+    int turn = ++x.turn;
+    x.status = 1; x.reason = 0;
+    cordova.getThreadPool().execute(() -> fetch(x, turn));
+  }
+
+  private void fetch(Job x, int turn) {
+    synchronized (x) {
+      if (turn != x.turn) return;
+      HttpURLConnection c = null;
+      try {
+        File file = part(x);
+        long have = file.length();
+        c = (HttpURLConnection) new URL(x.url).openConnection();
+        c.setConnectTimeout(15000); c.setReadTimeout(30000);
+        c.setRequestProperty("User-Agent", x.agent);
+        c.setRequestProperty("Accept-Encoding", "identity");
+        if (x.referer != null) c.setRequestProperty("Referer", x.referer);
+        String cookie = CookieManager.getInstance().getCookie(x.url);
+        if (cookie != null) c.setRequestProperty("Cookie", cookie);
+        if (have > 0) {
+          c.setRequestProperty("Range", "bytes=" + have + "-");
+          if (x.tag != null) c.setRequestProperty("If-Range", x.tag);
+        }
+        int code = c.getResponseCode();
+        if (code == 200) have = 0;
+        else if (code != 206) { if (code == 416) file.delete(); x.reason = code; throw new IOException(); }
+        String tag = c.getHeaderField("ETag");
+        x.tag = tag != null && !tag.startsWith("W/") ? tag : c.getHeaderField("Last-Modified");
+        long length = c.getContentLengthLong();
+        x.size = length >= 0 ? have + length : -1;
+        x.done = have;
+        if (turn != x.turn) return;
+        x.status = 2; saveJobs();
+        try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file, have > 0)) {
+          byte[] buf = new byte[65536];
+          for (int n; turn == x.turn && (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); x.done += n; }
+        }
+        if (turn != x.turn) return;
+        if (x.size > 0 && x.done < x.size) throw new IOException();
+        publish(x, file);
+        x.size = x.done; x.status = 8;
+        cordova.getActivity().runOnUiThread(() -> android.widget.Toast.makeText(cordova.getActivity(), "اكتمل تنزيل " + x.name, android.widget.Toast.LENGTH_SHORT).show());
+      } catch (Exception e) {
+        if (turn != x.turn) return;
+        if (x.reason == 0) x.reason = String.valueOf(e.getMessage()).contains("ENOSPC") ? 1006 : 1004;
+        x.status = 16;
+      } finally {
+        if (c != null) c.disconnect();
+      }
+      saveJobs();
+    }
+  }
+
+  private void publish(Job x, File file) throws IOException {
+    if (android.os.Build.VERSION.SDK_INT < 29) {
+      if (!file.renameTo(new File(file.getParentFile(), x.name))) throw new IOException();
+      return;
+    }
+    android.content.ContentResolver r = cordova.getActivity().getContentResolver();
+    android.content.ContentValues v = new android.content.ContentValues();
+    v.put("_display_name", x.name); v.put("mime_type", x.mime); v.put("is_pending", 1);
+    Uri uri = r.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+    if (uri == null) throw new IOException();
+    try (InputStream in = new FileInputStream(file); OutputStream out = r.openOutputStream(uri)) {
+      byte[] buf = new byte[65536];
+      for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+    } catch (IOException e) { r.delete(uri, null, null); throw e; }
+    v.clear(); v.put("is_pending", 0); r.update(uri, v, null, null);
+    x.uri = uri.toString(); file.delete();
+  }
+
+  private void showProgress(int p) {
+    float d = cordova.getActivity().getResources().getDisplayMetrics().density;
+    if (loading == null) {
+      loading = new android.widget.ProgressBar(cordova.getActivity(), null, android.R.attr.progressBarStyleHorizontal);
+      loading.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFE53935));
+      loading.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF8A8F94));
+      loading.setProgressBackgroundTintMode(android.graphics.PorterDuff.Mode.SRC_IN);
+      ((ViewGroup) webView.getView().getParent()).addView(loading, new FrameLayout.LayoutParams(-1, (int) (4 * d)));
+    }
+    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) loading.getLayoutParams();
+    lp.topMargin = (int) (top * d); loading.setLayoutParams(lp);
+    loading.setProgress(p);
+    loading.setVisibility(visible && p < 100 ? View.VISIBLE : View.GONE);
+    loading.bringToFront();
   }
 
   private void hideFull() {
