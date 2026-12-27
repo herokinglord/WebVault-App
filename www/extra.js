@@ -123,11 +123,11 @@ document.addEventListener('deviceready', () => {
 
   home = () => {
     const stats = make($('page'), 'div', '', 'card');
-    make(stats, 'div', (S.total || 0).toLocaleString('ar-EG'), 'big');
+    make(stats, 'div', (S.total || 0).toLocaleString('en-GB'), 'big');
     make(stats, 'div', 'إعلان وأداة تتبع محجوبة');
     [['الحماية', S.on ? 'مفعلة ✓' : 'متوقفة'],
-     ['قواعد الحجب', rules.toLocaleString('ar-EG')],
-     ['آخر تحديث', S.updated ? new Date(S.updated).toLocaleDateString('ar-EG') : 'لم يتم']
+     ['قواعد الحجب', rules.toLocaleString('en-GB')],
+     ['آخر تحديث', S.updated ? new Date(S.updated).toLocaleDateString('en-GB') : 'لم يتم']
     ].forEach(([name, value]) => {
       const line = make(stats, 'div', '', 'line');
       make(line, 'span', name); make(line, 'span', value);
@@ -138,12 +138,12 @@ document.addEventListener('deviceready', () => {
     const tools = make($('page'), 'div', '', 'card');
     make(tools, 'h3', 'أدوات المتصفح');
     const g = make(tools, 'div', '', 'grid');
-    tile(g, '📊\nالتنزيلات', showDownloads);
+    tile(g, '⬇\nالتنزيلات', showDownloads);
     tile(g, '🛡\nفحص موقع', checkSite);
     tile(g, '🕘\nالسجل', showHistory);
     tile(g, '🗂\nالتبويبات', () => actions.tabs());
     tile(g, '⚙️ الإعدادات', () => actions.menu());
-    g.lastChild.style.gridColumn = '1 / -1';
+    tile(g, 'ℹ️\nحول التطبيق', about);
   };
   // زر ★: خانة الاسم فاضية لكتابة أي اسم
   $('fav').onclick = () => {
@@ -192,7 +192,7 @@ document.addEventListener('deviceready', () => {
             bar.max = d.size; bar.value = d.done; bar.style.width = '100%';
           }
           const g = make(card, 'div', '', 'grid');
-          if (d.status === 8) tile(g, 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
+          if (d.status === 8) tile(g, /\.apk$/i.test(d.name) ? '📲 تثبيت' : 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
           if (d.status === 1 || d.status === 2) tile(g, '⏸ إيقاف', () => call('dlpause', d.id));
           if (d.status === 4) tile(g, '▶ استئناف', () => call('dlresume', d.id));
           if (d.status === 16) tile(g, 'إعادة', () => call('dlresume', d.id));
@@ -267,8 +267,6 @@ document.addEventListener('deviceready', () => {
     const brand = make($('page'), 'div', '🛡 WebVault', 'brand');
     brand.dir = 'ltr';
     make(brand, 'small', 'تصفح آمن وخفيف').dir = 'rtl';
-    const dev = make(brand, 'div', 'المطور محمد جمال', 'dev');
-    dev.dir = 'rtl';
     dash();
   };
   if (!tab().url) show();
@@ -325,7 +323,7 @@ document.addEventListener('deviceready', () => {
     letter.textContent = engine()[0] + '▾';
     // تحديث عدد قواعد الحجب في اللوحة بعد تحميلها
     document.querySelectorAll('.line').forEach(l => {
-      if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('ar-EG');
+      if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('en-GB');
     });
   }
   sync();
@@ -429,6 +427,7 @@ document.addEventListener('deviceready', () => {
     tile(g, '🌐\nترجمة الصفحة', translate);
     tile(g, '🤖\nتلخيص AI', summarize);
     tile(g, '🧹\nتنظيف البيانات', clean);
+    tile(g, '🔍\nمحرك البحث', chooseEngine);
   };
   const menuBeforeMore = actions.menu;
   actions.menu = () => {
@@ -438,4 +437,36 @@ document.addEventListener('deviceready', () => {
     row(['🔒 مركز الخصوصية', privacy]);
   };
   if (!tab().url) show();
+
+  // أيقونة التنزيل: تظهر أثناء التنزيل أو عند اكتمال ملف جديد
+  const dlButton = document.createElement('button');
+  dlButton.hidden = true;
+  dlButton.style.cssText = 'padding:0 8px;font-weight:700';
+  $('ai').before(dlButton);
+  let pending = new Set(), finished = 0;
+  dlButton.onclick = () => { finished = 0; dlButton.hidden = !pending.size; showDownloads(); };
+  setInterval(async () => {
+    const items = await call('downloads');
+    finished += items.filter(d => d.status === 8 && pending.has(d.id)).length;
+    pending = new Set(items.filter(d => d.status === 1 || d.status === 2).map(d => d.id));
+    dlButton.hidden = !pending.size && !finished;
+    dlButton.textContent = pending.size ? '⬇ ' + pending.size : '✅⬇';
+  }, 1000);
+
+  // تعديلات مراجعة الواجهة
+  function about() {
+    panel();
+    row(['العودة', show]);
+    const card = make($('page'), 'div', '', 'card');
+    make(card, 'h3', 'WebVault');
+    make(card, 'div', 'المطور محمد جمال', 'dev');
+  }
+  const shieldBase = shield;
+  shield = () => {
+    shieldBase();
+    if (!tab().url && S.on) $('shield').textContent = 'محمي ' + (S.total || 0);
+  };
+  setInterval(shield, 1500);
+  theme.textContent += 'header,nav{box-shadow:none}.card{box-shadow:0 4px 10px #0007}.dot{width:54px;height:54px;font-size:22px;box-shadow:0 4px 8px #000a}.brand{text-shadow:0 0 6px #00e5ff88}header button,#engine{min-width:44px}input::placeholder{color:#b9d6dc}.dev{font-size:18px;font-weight:700}';
+  shield();
 });
