@@ -45,7 +45,7 @@ public class Engine extends CordovaPlugin {
     }
     if (action.equals("downloads")) { cordova.getThreadPool().execute(() -> listDownloads(cb)); return true; }
     if (action.equals("dlremove")) { manager().remove(a.getLong(0)); cb.success(); return true; }
-    if (action.equals("dlstart")) { download(a.getString(0), null, null, null); cb.success(); return true; }
+    if (action.equals("dlstart")) { download(a.getString(0), null, null, null, null); cb.success(); return true; }
     if (action.equals("dlopen")) {
       try {
         long id = a.getLong(0);
@@ -174,7 +174,7 @@ public class Engine extends CordovaPlugin {
       }
       @Override public void onHideCustomView() { hideFull(); }
     });
-    w.setDownloadListener((url, agent, disposition, mime, len) -> download(url, agent, disposition, mime));
+    w.setDownloadListener((url, agent, disposition, mime, len) -> download(url, agent, disposition, mime, w.getUrl()));
     w.setOnKeyListener((v, key, e) -> {
       if (key != KeyEvent.KEYCODE_BACK) return false;
       if (e.getAction() == KeyEvent.ACTION_UP) {
@@ -188,13 +188,17 @@ public class Engine extends CordovaPlugin {
 
   private DownloadManager manager() { return (DownloadManager) cordova.getActivity().getSystemService(Context.DOWNLOAD_SERVICE); }
 
-  private void download(String url, String agent, String disposition, String mime) {
+  private void download(String url, String agent, String disposition, String mime, String referer) {
     if (!url.startsWith("http")) return;
     String name = URLUtil.guessFileName(url, disposition, mime);
+    String last = Uri.parse(url).getLastPathSegment();
+    if (name.endsWith(".bin") && last != null && last.matches("(?i).+\\.(apk|xapk|apks|zip|rar|pdf|mp4|mkv|mp3|jpg|png)")) name = last;
+    if (name.toLowerCase().endsWith(".apk")) mime = "application/vnd.android.package-archive";
     DownloadManager.Request q = new DownloadManager.Request(Uri.parse(url)).setTitle(name)
       .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
     if (mime != null) q.setMimeType(mime);
-    if (agent != null) q.addRequestHeader("User-Agent", agent);
+    q.addRequestHeader("User-Agent", agent != null ? agent : System.getProperty("http.agent"));
+    if (referer != null) q.addRequestHeader("Referer", referer);
     String cookie = CookieManager.getInstance().getCookie(url);
     if (cookie != null) q.addRequestHeader("Cookie", cookie);
     if (android.os.Build.VERSION.SDK_INT >= 29) q.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
@@ -210,6 +214,7 @@ public class Engine extends CordovaPlugin {
         .put("name", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)))
         .put("url", c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)))
         .put("status", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)))
+        .put("reason", c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)))
         .put("done", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)))
         .put("size", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))));
       cb.success(list);
