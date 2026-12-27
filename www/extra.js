@@ -74,7 +74,7 @@ document.addEventListener('deviceready', () => {
     row(['تغيير الاسم', () => { const n = prompt('الاسم', f.name); if (n) f.name = n; save(); show(); }]);
     (S.folders || []).filter(x => x !== f.folder).forEach(x => row(['نقل إلى: ' + x, () => { f.folder = x; save(); show(); }]));
     if (f.folder) row(['إخراج من المجلد', () => { f.folder = ''; save(); show(); }]);
-    row(['حذف', () => { if (prompt('اكتب "حذف" للتأكيد') !== 'حذف') return; S.favs.splice(S.favs.indexOf(f), 1); save(); show(); }]);
+    row(['حذف', () => { if (!confirm('حذف الموقع؟')) return; S.favs.splice(S.favs.indexOf(f), 1); save(); show(); }]);
     row(['العودة', show]);
   }
 
@@ -92,7 +92,7 @@ document.addEventListener('deviceready', () => {
       if (folder && !q) tile(grid, '← رجوع', () => { folder = ''; show(); });
       if (!folder && !q) (S.folders || []).forEach(x => tile(grid, '📁 ' + x, () => {
         if (!editing) { folder = x; return show(); }
-        if (prompt('لحذف المجلد اكتب "حذف"') !== 'حذف') return;
+        if (!confirm('حذف المجلد؟ المواقع اللي فيه هتفضل')) return;
         S.favs.forEach(f => { if (f.folder === x) f.folder = ''; });
         S.folders = S.folders.filter(y => y !== x); save(); show();
       }));
@@ -194,7 +194,7 @@ document.addEventListener('deviceready', () => {
           if (d.status === 8) tile(g, 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
           if (d.status === 16) tile(g, 'إعادة', async () => { await call('dlremove', d.id); call('dlstart', d.url); });
           tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
-            if (prompt('سيتم حذف الملف. اكتب "حذف" للتأكيد') === 'حذف') call('dlremove', d.id);
+            if (confirm('حذف الملف؟')) call('dlremove', d.id);
           });
         });
       }
