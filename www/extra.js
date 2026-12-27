@@ -180,6 +180,12 @@ document.addEventListener('deviceready', () => {
           make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
           const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً (بانتظار الشبكة)', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
           make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
+          if (d.status === 16) {
+            const why = d.reason === 404 ? 'الرابط غير موجود (404)' : d.reason === 403 ? 'الموقع رفض التنزيل (403)'
+              : d.reason === 1006 ? 'مفيش مساحة كافية' : d.reason === 1005 ? 'تحويلات كتير' : d.reason === 1004 ? 'انقطع الاتصال'
+              : 'كود الخطأ ' + d.reason;
+            make(card, 'div', 'السبب: ' + why);
+          }
           if (d.status !== 8 && d.size > 0) {
             const bar = make(card, 'progress');
             bar.max = d.size; bar.value = d.done; bar.style.width = '100%';
@@ -260,4 +266,38 @@ document.addEventListener('deviceready', () => {
     dash();
   };
   if (!tab().url) show();
+
+  // محركات البحث
+  const searchers = {
+    'DuckDuckGo':'https://duckduckgo.com/?q=',
+    'Google':'https://www.google.com/search?q=',
+    'Bing':'https://www.bing.com/search?q=',
+    'Brave Search':'https://search.brave.com/search?q=',
+    'Yandex':'https://yandex.com/search/?text=',
+    'Mojeek':'https://www.mojeek.com/search?q=',
+    'Kagi':'https://kagi.com/search?q=',
+    'Startpage':'https://www.startpage.com/sp/search?query=',
+    'Perplexity':'https://www.perplexity.ai/search?q=',
+    'Yahoo':'https://search.yahoo.com/search?p='
+  };
+  const engine = () => searchers[S.engine] ? S.engine : 'DuckDuckGo';
+  open = input => {
+    const v = input.trim();
+    if (!v) return;
+    const url = /^https?:\/\//i.test(v) ? v : /^\S+\.\S+$/.test(v) ? 'https://' + v : searchers[engine()] + encodeURIComponent(v);
+    const existed = tab().url;
+    tab().url = url; show();
+    if (existed) call('load', url);
+  };
+  function chooseEngine() {
+    panel();
+    row(['العودة', show]);
+    Object.keys(searchers).forEach(name => row([(name === engine() ? '✓ ' : '') + name, () => { S.engine = name; save(); chooseEngine(); }]));
+  }
+  const menuBeforeEngines = actions.menu;
+  actions.menu = () => {
+    menuBeforeEngines();
+    [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove());
+    row(['🔍 محرك البحث: ' + engine(), chooseEngine]);
+  };
 });
