@@ -750,7 +750,7 @@ public class Engine extends CordovaPlugin {
     android.content.Context app = cordova.getActivity().getApplicationContext();
     com.yausername.youtubedl_android.YoutubeDL.getInstance().init(app);
     com.yausername.ffmpeg.FFmpeg.getInstance().init(app);
-    try { com.yausername.youtubedl_android.YoutubeDL.getInstance().updateYoutubeDL(app, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.NIGHTLY); } catch (Exception ignored) {}
+    try { com.yausername.youtubedl_android.YoutubeDL.getInstance().updateYoutubeDL(app, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel._NIGHTLY); } catch (Exception ignored) {}
     ytReady = true;
   } }
 
