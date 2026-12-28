@@ -21,7 +21,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /** محرك التصفح: WebView أصلي لكل تبويب مع حجب الطلبات قبل تحميلها */
 public class Engine extends CordovaPlugin {
-  static class Tab { WebView web; volatile String host = ""; int blocked; final Map<String, String> videos = Collections.synchronizedMap(new LinkedHashMap<>()); }
+  static class Tab { WebView web; volatile String host = ""; volatile String appNavigation = ""; int blocked; final Map<String, String> videos = Collections.synchronizedMap(new LinkedHashMap<>()); }
   private final Map<Integer, Tab> tabs = new HashMap<>();
   private volatile Set<String> block = new HashSet<>(), third = new HashSet<>(), allow = new HashSet<>(), off = new HashSet<>();
   private volatile boolean enabled = true;
@@ -36,17 +36,38 @@ public class Engine extends CordovaPlugin {
   /** تنظيف عناصر الإعلانات الشائعة داخل الصفحة بعد تحميلها وأثناء تحديث DOM. */
   private static final String AD_CLEAN_JS =
     "(function(){if(window.__wvAdClean)return;window.__wvAdClean=1;"
-    + "var selectors=['.adsbygoogle','ins.adsbygoogle','[id^=\"google_ads\"]',"
-    + "'[id^=\"div-gpt-ad\"]','[class*=\"advertisement\"]',"
-    + "'[class*=\"ad-banner\"]','[data-ad-client]','[data-ad-slot]',"
+    + "var selectors=["
+    + "'.adsbygoogle','ins.adsbygoogle','[id^=\"google_ads\"]','[id^=\"div-gpt-ad\"]',"
+    + "'[data-ad-client]','[data-ad-slot]','[aria-label=\"advertisement\"]',"
+    + "'[class*=\"advertisement\"]','[id*=\"advertisement\"]','[class*=\"ad-banner\"]',"
+    + "'[id*=\"ad-banner\"]','[class*=\"ad-container\"]','[id*=\"ad-container\"]',"
+    + "'[class*=\"sponsor\"]','[id*=\"sponsor\"]','[class*=\"popunder\"]','[id*=\"popunder\"]',"
     + "'iframe[src*=\"doubleclick.net\"]','iframe[src*=\"googlesyndication.com\"]',"
-    + "'iframe[src*=\"adservice.google.com\"]'];"
-    + "var clean=function(){try{document.querySelectorAll(selectors.join(',')).forEach(function(e){e.remove();});"
-    + "document.querySelectorAll('iframe').forEach(function(e){var u=e.src||'';"
-    + "if(/doubleclick\\.net|googlesyndication\\.com|adservice\\.google\\.com/i.test(u))e.remove();});"
+    + "'iframe[src*=\"adservice.google.com\"]','iframe[src*=\"adsterra.com\"]',"
+    + "'iframe[src*=\"propellerads.com\"]','iframe[src*=\"popads.net\"]'];"
+    + "var bad=/doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google\\.com|"
+    + "adsterra\\.com|propellerads\\.com|popads\\.net|popcash\\.net|exoclick\\.com|"
+    + "1xbet|melbet|linebet|mostbet/i;"
+    + "var clean=function(){try{"
+    + "document.querySelectorAll(selectors.join(',')).forEach(function(e){e.remove();});"
+    + "document.querySelectorAll('iframe').forEach(function(e){if(bad.test(e.src||''))e.remove();});"
+    + "document.querySelectorAll('a[href]').forEach(function(a){"
+    + "if(!bad.test(a.href||''))return;"
+    + "var e=a;for(var i=0;i<4&&e.parentElement;i++)e=e.parentElement;"
+    + "var r=e.getBoundingClientRect(),s=getComputedStyle(e);"
+    + "if(r.width>100&&r.height>35&&(s.position==='fixed'||s.position==='sticky'||"
+    + "e.querySelector('img,iframe,video')))e.remove();"
+    + "});"
+    + "document.querySelectorAll('body *').forEach(function(e){"
+    + "if(e===document.body||e.children.length>8)return;"
+    + "var id=((e.id||'')+' '+(typeof e.className==='string'?e.className:'' )).toLowerCase();"
+    + "if(!/(^|[-_ ])(ads?|advert|sponsor|popunder|promo)([-_ ]|$)/.test(id))return;"
+    + "if(e.querySelector('video,input,textarea,form'))return;e.remove();"
+    + "});"
     + "}catch(e){}};"
     + "var start=function(){if(!document.documentElement)return;clean();"
-    + "new MutationObserver(function(){clean();}).observe(document.documentElement,{childList:true,subtree:true});};"
+    + "new MutationObserver(function(){clean();}).observe(document.documentElement,"
+    + "{childList:true,subtree:true,attributes:true,attributeFilter:['src','class','id']});};"
     + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();"
     + "})();";
 
@@ -110,7 +131,7 @@ public class Engine extends CordovaPlugin {
         t = tabs.get(current);
         if (t == null) { t = create(current); tabs.put(current, t); t.web.loadUrl(a.getString(1)); }
         break;
-      case "load": if (t != null) t.web.loadUrl(a.getString(0)); break;
+      case "load": if (t != null) { t.appNavigation = a.getString(0); t.web.loadUrl(t.appNavigation); } break;
       case "back": if (t != null && t.web.canGoBack()) t.web.goBack(); else emit("home", current, "", 0); break;
       case "forward": if (t != null) t.web.goForward(); break;
       case "reload": if (t != null) t.web.reload(); break;
@@ -168,6 +189,9 @@ public class Engine extends CordovaPlugin {
         String s = r.getUrl().getScheme();
         if (!("http".equals(s) || "https".equals(s))) return true;
         String h = r.getUrl().getHost();
+        String requested = r.getUrl().toString();
+        // السماح بالتنقل الذي طلبه التطبيق صراحةً، مثل فتح خدمة AI أو محرك البحث.
+        if (requested.equals(t.appNavigation)) { t.appNavigation = ""; return false; }
         if (!enabled || !r.isForMainFrame() || h == null || t.host.isEmpty() || off.contains(t.host) || site(h).equals(site(t.host))) return false;
         boolean bad = matches(block, h) || matches(third, h) || h.matches(".*(1xbet|melbet|linebet|mostbet).*");
         if (!bad && (r.hasGesture() || r.isRedirect())) return false;
@@ -765,7 +789,8 @@ public class Engine extends CordovaPlugin {
     Set<String> b = new HashSet<>(Arrays.asList(
       "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com", "adnxs.com",
       "adroll.com", "taboola.com", "outbrain.com", "criteo.com", "pubmatic.com", "rubiconproject.com",
-      "openx.net", "smartadserver.com", "popads.net", "popcash.net", "propellerads.com", "exoclick.com"
+      "openx.net", "smartadserver.com", "popads.net", "popcash.net", "propellerads.com", "exoclick.com",
+      "adsterra.com", "hilltopads.net", "trafficjunky.com", "juicyads.com"
     ));
     Set<String> t = new HashSet<>(), al = new HashSet<>(); int n = b.size();
     for (File f : dir().listFiles()) if (f.getName().endsWith(".txt"))
