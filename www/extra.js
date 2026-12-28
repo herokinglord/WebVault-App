@@ -432,7 +432,7 @@ document.addEventListener('deviceready', () => {
     const h = host(tab().url);
     panel();
     row(['العودة', show]);
-    row([S.on ? 'حظر الإعلانات والتتبع: شغال ✓' : 'حظر الإعلانات والتتبع: متوقف', () => { S.on = !S.on; save(); protect(); shield(); if (tab().url) call('reload'); privacy(); }]);
+    row([S.on ? 'حجب الإعلانات: شغال ✓' : 'حجب الإعلانات: متوقف', () => { S.on = !S.on; save(); protect(); shield(); if (tab().url) call('reload'); privacy(); }]);
     if (h) row([(S.off.includes(h) ? 'تفعيل' : 'إيقاف') + ' الحماية لموقع ' + h, () => {
       S.off = S.off.includes(h) ? S.off.filter(x => x !== h) : [...S.off, h]; save(); protect(); if (tab().url) call('reload'); privacy(); }]);
     row(['مسح الكوكيز والسجل', clean]);
