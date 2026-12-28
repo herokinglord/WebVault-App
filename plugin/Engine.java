@@ -378,7 +378,7 @@ public class Engine extends CordovaPlugin {
       }
       @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(CAPTURE_JS, null); if (enabled && obsEnabled && !matches(off, t.host)) v.evaluateJavascript(OBS_JS, null); }
       @Override public void onLoadResource(WebView v, String url) {}
-      @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); }
+      @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); v.post(() -> showVideoButton()); }
     });
 
     w.setWebChromeClient(new WebChromeClient() {
@@ -511,9 +511,9 @@ public class Engine extends CordovaPlugin {
           cordova.getActivity().startActivity(i);
         } catch (Exception e) { toast("تعذر فتح الملف، افتحه من ملفاتي"); }
       });
-    } else if (action.equals("dlpause") && x.status < 4) { x.turn++; x.status = 4; }
+    } else if (action.equals("dlpause") && x.status < 4) { x.turn++; x.status = 4; stopYt(x); }
     else if (action.equals("dlresume") && x.status != 8) { start(x); }
-    else if (action.equals("dlremove")) { x.turn++; jobs.remove(x.id); part(x).delete(); ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) {} }
+    else if (action.equals("dlremove")) { x.turn++; stopYt(x); deleteYtDir(x); jobs.remove(x.id); part(x).delete(); ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) {} }
     saveJobs(); cb.success();
   }
 
@@ -531,6 +531,11 @@ public class Engine extends CordovaPlugin {
     if (url.startsWith("blob:")) { downloadBlob(source, url, mime); return; }
     if (!url.startsWith("http")) return;
     loadJobs();
+    if (isYtPage(url)) {
+      for (Job old : jobs.values()) if (old.url.equals(url) && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
+      Job y = new Job(); y.id = nextId.incrementAndGet(); y.url = url; y.name = "youtube_" + y.id + ".mp4"; y.mime = "video/mp4";
+      jobs.put(y.id, y); start(y); saveJobs(); return;
+    }
     for (Job old : jobs.values()) if (old.url.equals(url) && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
     Job x = new Job(); x.id = nextId.incrementAndGet(); x.url = url; x.referer = referer; x.agent = agent != null ? agent : System.getProperty("http.agent"); x.hls = isHls(url);
     String hostLow = "";
@@ -731,7 +736,73 @@ public class Engine extends CordovaPlugin {
     cordova.getActivity().runOnUiThread(() -> w.evaluateJavascript(js, null));
   }
 
+  private static boolean isYtPage(String url) {
+    if (url == null) return false;
+    return url.matches("(?i)^https?://((www|m|music)\\.)?youtube\\.com/(watch\\?|shorts/|live/).*") || url.matches("(?i)^https?://youtu\\.be/.+");
+  }
+
+  // ===== YouTube عبر yt-dlp =====
+  private volatile boolean ytReady;
+  private final Object ytLock = new Object();
+
+  private void initYt() throws Exception { synchronized (ytLock) {
+    if (ytReady) return;
+    android.content.Context app = cordova.getActivity().getApplicationContext();
+    com.yausername.youtubedl_android.YoutubeDL.getInstance().init(app);
+    com.yausername.ffmpeg.FFmpeg.getInstance().init(app);
+    try { com.yausername.youtubedl_android.YoutubeDL.getInstance().updateYoutubeDL(app, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel.NIGHTLY); } catch (Exception ignored) {}
+    ytReady = true;
+  } }
+
+  private File ytDir(Job x) { return new File(part(x).getParentFile(), "ytdlp_" + x.id); }
+
+  private void deleteYtDir(Job x) {
+    File[] files = ytDir(x).listFiles();
+    if (files != null) for (File f : files) f.delete();
+    ytDir(x).delete();
+  }
+
+  private void stopYt(Job x) {
+    if (isYtPage(x.url) && ytReady) com.yausername.youtubedl_android.YoutubeDL.getInstance().destroyProcessById("yt" + x.id);
+  }
+
+  private void fetchYt(Job x, int turn) {
+    synchronized (x) {
+      if (turn != x.turn) return;
+      try {
+        initYt();
+        if (turn != x.turn) return;
+        x.status = 2; x.size = -1; saveJobs();
+        File dir = ytDir(x); dir.mkdirs();
+        com.yausername.youtubedl_android.YoutubeDLRequest req = new com.yausername.youtubedl_android.YoutubeDLRequest(x.url);
+        req.addOption("--no-playlist");
+        req.addOption("-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b");
+        req.addOption("--merge-output-format", "mp4");
+        req.addOption("-o", dir.getAbsolutePath() + "/%(title).60B.%(ext)s");
+        com.yausername.youtubedl_android.YoutubeDL.getInstance().execute(req, "yt" + x.id, (progress, eta, line) -> {
+          long total = 0; File[] files = dir.listFiles();
+          if (files != null) for (File f : files) total += f.length();
+          x.done = total;
+          return kotlin.Unit.INSTANCE;
+        });
+        if (turn != x.turn) return;
+        File result = null; File[] files = dir.listFiles();
+        if (files != null) for (File f : files) if (f.getName().endsWith(".mp4") && (result == null || f.length() > result.length())) result = f;
+        if (result == null) throw new IOException("no output file");
+        x.name = result.getName(); publish(x, result);
+        x.size = x.done = result.length(); x.status = 8; deleteYtDir(x); toast("اكتمل تنزيل " + x.name);
+      } catch (Exception e) {
+        if (turn != x.turn) return;
+        String msg = String.valueOf(e.getMessage());
+        x.status = 16; x.reason = msg.contains("403") ? 403 : 1004;
+        toast("خطأ YouTube: " + msg.substring(Math.max(0, msg.length() - 200)));
+      }
+      saveJobs();
+    }
+  }
+
   private void start(Job x) {
+    if (isYtPage(x.url)) { int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetchYt(x, turn)); return; }
     if (x.ytJs) {
       Tab t = tabs.get(current);
       runYtJs(x, t != null ? t.web : null);
@@ -1054,7 +1125,7 @@ public class Engine extends CordovaPlugin {
   }
 
   private void showVideoButton() {
-    Tab t = tabs.get(current); boolean on = visible && t != null && !t.videos.isEmpty();
+    Tab t = tabs.get(current); boolean yt = t != null && isYtPage(t.web.getUrl()); boolean on = visible && t != null && (yt || !t.videos.isEmpty());
     float d = cordova.getActivity().getResources().getDisplayMetrics().density;
     if (videoButton == null) {
       if (!on) return; videoButton = new android.widget.TextView(cordova.getActivity()); videoButton.setGravity(android.view.Gravity.CENTER);
@@ -1063,13 +1134,14 @@ public class Engine extends CordovaPlugin {
       FrameLayout.LayoutParams p = new FrameLayout.LayoutParams((int) (58 * d), (int) (58 * d), android.view.Gravity.BOTTOM | android.view.Gravity.LEFT);
       p.leftMargin = (int) (16 * d); p.bottomMargin = (int) ((bottom + 16) * d); ((ViewGroup) webView.getView().getParent()).addView(videoButton, p);
     }
-    videoButton.setVisibility(on ? View.VISIBLE : View.GONE); if (on) { videoButton.setText("\u2B07 " + t.videos.size()); videoButton.bringToFront(); }
+    videoButton.setVisibility(on ? View.VISIBLE : View.GONE); if (on) { videoButton.setText(yt ? "\u2B07" : "\u2B07 " + t.videos.size()); videoButton.bringToFront(); }
   }
 
   private boolean choosing;
 
   private void chooseVideo() {
     Tab t = tabs.get(current); if (t == null || choosing) return;
+    if (isYtPage(t.web.getUrl())) { download(t.web.getUrl(), null, null, null, null); toast("بدأ التنزيل"); return; }
     List<String> urls; synchronized (t.videos) { urls = new ArrayList<>(t.videos.values()); }
     String page = t.web.getUrl(), title = t.web.getTitle(), agent = t.web.getSettings().getUserAgentString(); choosing = true;
     toast("جاري فحص الفيديو…");
