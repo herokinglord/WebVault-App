@@ -57,20 +57,20 @@ public class Engine extends CordovaPlugin {
     + "var P=window.prompt;"
     + "function send(t,u,q,a){try{P.call(window,'__wv_media__:'+JSON.stringify({t:t,u:u?String(u):'',q:q||'',a:a?String(a):''}));}catch(e){}}"
     + "function isM(u){return typeof u==='string'&&/(\\.m3u8|\\.mp4|\\.webm|\\.m4v|\\.mov|videoplayback|\\/video\\/tos\\/|mime_type=video_mp4|playwm|play_addr)(\\?|#|$)/i.test(u);}"
+    + "function normYt(u){return String(u||'').replace(/([?&])(range|rn|rbuf|ump|srfvp)=[^&]*/ig,'$1').replace(/\\?&+/g,'?').replace(/&&+/g,'&').replace(/[?&]$/,'');}"
+    + "function isYtA(u){u=String(u||'').toLowerCase();return u.indexOf('googlevideo.com')>=0&&(u.indexOf('mime=audio')>=0||/[?&]itag=(140|139|251|250|249|171|172|233|234)(&|$)/.test(u));}"
+    + "function itagOf(u){var m=String(u||'').match(/(?:[?&]|%26)itag=(\\d+)/i);return m?m[1]:'';}"
     + "function scanYouTube(){try{"
     + "var pr=window.ytInitialPlayerResponse;"
     + "if(!pr){var els=document.querySelectorAll('#movie_player,#shorts-player,ytd-player');for(var k=0;k<els.length;k++){try{if(els[k].getPlayerResponse){var r=els[k].getPlayerResponse();if(r&&r.streamingData){pr=r;break;}}}catch(e){}}}"
-    + "if(!pr&&window.ytplayer&&window.ytplayer.config&&window.ytplayer.config.args){try{pr=JSON.parse(window.ytplayer.config.args.player_response||'{}');}catch(e){}}"
-    + "if(!pr||!pr.streamingData)return;var sd=pr.streamingData;"
-    + "var auds=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^audio\\/mp4/i.test(f.mimeType||'');});"
-    + "auds.sort(function(a,b){return (b.bitrate||0)-(a.bitrate||0);});"
-    + "var bestAudio=auds.length?auds[0].url:'';"
-    + "(sd.formats||[]).forEach(function(f){if(f&&f.url){var q=f.qualityLabel||'';send('media',f.url,q+' (فيديو+صوت)',bestAudio);}});"
-    + "var vids=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^video\\/mp4/i.test(f.mimeType||'')&&(/avc1/i.test(f.mimeType||''));});"
-    + "if(!vids.length)vids=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^video\\//i.test(f.mimeType||'');});"
-    + "vids.sort(function(a,b){return (b.height||b.width||0)-(a.height||a.width||0);});"
-    + "vids.slice(0,4).forEach(function(f){var q=(f.qualityLabel||(f.height?f.height+'p':''))+(bestAudio?' (فيديو+صوت)':' (فيديو فقط)');send('media',f.url,q,bestAudio);});"
-    + "if(bestAudio)send('media',bestAudio,'YouTube صوت'+(auds[0].bitrate?' '+Math.round(auds[0].bitrate/1000)+'k':''),'');"
+    + "var qmap={};"
+    + "if(pr&&pr.streamingData){var sd=pr.streamingData;(sd.formats||[]).concat(sd.adaptiveFormats||[]).forEach(function(f){if(f&&f.itag){qmap[String(f.itag)]=f.qualityLabel||(f.height?f.height+'p':'')||'';}});}"
+    + "var entries=[];try{if(window.performance&&performance.getEntriesByType)entries=performance.getEntriesByType('resource');}catch(e){}"
+    + "var auds=[],vids=[],seen={};"
+    + "entries.forEach(function(r){var u=r&&r.name;if(!u||u.indexOf('googlevideo.com')<0||u.indexOf('videoplayback')<0)return;var b=normYt(u);if(seen[b])return;seen[b]=1;if(isYtA(b))auds.push(b);else vids.push(b);});"
+    + "var bestAud=auds.length?auds[0]:'';"
+    + "vids.forEach(function(u){var it=itagOf(u);var lbl=qmap[it]||('YouTube '+(it||'فيديو'));var full=lbl+(bestAud?' (فيديو+صوت)':' (فيديو)');send('media',u,full,bestAud);});"
+    + "if(bestAud&&!vids.length)send('media',bestAud,'YouTube صوت','');"
     + "}catch(e){}}"
     + "function scanTikTok(){try{"
     + "var BS=String.fromCharCode(92);"
@@ -82,16 +82,16 @@ public class Engine extends CordovaPlugin {
     + "document.querySelectorAll('video, video source').forEach(function(v){var u=v.currentSrc||v.src||v.getAttribute('src');if(u&&/^https?:/i.test(u)&&!seen[u]){seen[u]=1;send('media',u,'TikTok','');}});"
     + "}catch(e){}}"
     + "function scanDom(){try{"
-    + "document.querySelectorAll('video, source').forEach(function(v){var u=v.currentSrc||v.src||v.getAttribute('src');if(u&&/^https?:/i.test(u)&&isM(u))send('media',u,'','');});"
-    + "if(window.performance&&performance.getEntriesByType){performance.getEntriesByType('resource').forEach(function(r){var u=r.name;if(u&&isM(u))send('media',u,'','');});}"
+    + "document.querySelectorAll('video, source').forEach(function(v){var u=v.currentSrc||v.src||v.getAttribute('src');if(u&&/^https?:/i.test(u)&&isM(u)){if(u.indexOf('googlevideo.com')>=0){if(/mime=audio|itag=(140|139|251|250|249)/i.test(u))return;u=normYt(u);}send('media',u,'','');});}"
+    + "if(window.performance&&performance.getEntriesByType){performance.getEntriesByType('resource').forEach(function(r){var u=r.name;if(u&&isM(u)){if(u.indexOf('googlevideo.com')>=0)return;send('media',u,'','');}});}"
     + "}catch(e){}}"
     + "function scanAll(){var h=location.hostname||'';"
     + "if(/youtube\\.com|youtu\\.be|youtube-nocookie\\.com/i.test(h))scanYouTube();"
     + "if(/tiktok\\.com/i.test(h))scanTikTok();"
     + "scanDom();}"
     + "window.addEventListener('load',scanAll);setInterval(scanAll,3000);"
-    + "var f=window.fetch;if(f){window.fetch=function(input,init){var u=typeof input==='string'?input:(input&&input.url)||'';var p=f.apply(this,arguments);try{p.then(function(r){try{var c=(r.headers.get('content-type')||'').toLowerCase();if(/mpegurl|video\\//.test(c)||isM(u))send('media',u,'','');}catch(e){}});}catch(e){}return p;};}"
-    + "var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{var s=this;if(isM(u))send('media',u,'','');s.addEventListener('load',function(){try{var c=(s.getResponseHeader('content-type')||'').toLowerCase();if(/mpegurl|video\\//.test(c))return send('media',u,'','');if((s.responseType==''||s.responseType==='text')&&typeof s.responseText==='string'&&s.responseText.indexOf('#EXTM3U')===0)send('media',u,'','');}catch(e){}});}catch(e){}return X.apply(this,arguments);};"
+    + "var f=window.fetch;if(f){window.fetch=function(input,init){var u=typeof input==='string'?input:(input&&input.url)||'';var p=f.apply(this,arguments);try{p.then(function(r){try{var c=(r.headers.get('content-type')||'').toLowerCase();if(/mpegurl|video\\//.test(c)||isM(u)){if(u.indexOf('googlevideo.com')<0)send('media',u,'','');}}catch(e){}});}catch(e){}return p;};}"
+    + "var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{var s=this;if(isM(u)&&String(u).indexOf('googlevideo.com')<0)send('media',u,'','');s.addEventListener('load',function(){try{var c=(s.getResponseHeader('content-type')||'').toLowerCase();if(/mpegurl|video\\//.test(c)&&String(u).indexOf('googlevideo.com')<0)return send('media',u,'','');if((s.responseType==''||s.responseType==='text')&&typeof s.responseText==='string'&&s.responseText.indexOf('#EXTM3U')===0&&String(u).indexOf('googlevideo.com')<0)send('media',u,'','');}catch(e){}});}catch(e){}return X.apply(this,arguments);};"
     + "scanAll();"
     + "})();";
 
@@ -172,17 +172,36 @@ public class Engine extends CordovaPlugin {
       && (low.contains("/video/tos/") || low.contains("mime_type=video") || low.contains("play_addr") || low.contains("playwm") || low.contains(".mp4"));
   }
 
+  private static String itagLabel(String url) {
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)(?:[?&]|%26)itag=(\\d+)").matcher(url == null ? "" : url);
+    String it = m.find() ? m.group(1) : "";
+    switch (it) {
+      case "18": return "YouTube 360p";
+      case "22": return "YouTube 720p";
+      case "37": return "YouTube 1080p";
+      case "38": return "YouTube 4K";
+      case "134": return "YouTube 360p";
+      case "135": return "YouTube 480p";
+      case "136": return "YouTube 720p";
+      case "137": return "YouTube 1080p";
+      case "138": return "YouTube 4K";
+      case "160": return "YouTube 144p";
+      case "140": return "YouTube صوت 128k";
+      case "139": return "YouTube صوت 48k";
+      case "251": return "YouTube صوت 160k";
+      case "250": return "YouTube صوت 70k";
+      case "249": return "YouTube صوت 50k";
+      default: return "";
+    }
+  }
+
   private static String labelFromUrl(String url, String pageHost) {
     String low = url == null ? "" : url.toLowerCase(Locale.US);
     if (low.contains("tiktok") || low.contains("byteoversea") || low.contains("musical.ly") || low.contains("ibytedtos") || low.contains("tiktokcdn") || low.contains("tiktokv")) return "TikTok";
     if (low.contains("googlevideo") || low.contains("youtube")) {
       if (isYtAudioUrl(url)) return "YouTube صوت";
-      if (low.contains("itag=22")) return "YouTube 720p";
-      if (low.contains("itag=18")) return "YouTube 360p";
-      if (low.contains("itag=137")) return "YouTube 1080p";
-      if (low.contains("itag=136")) return "YouTube 720p";
-      if (low.contains("itag=135")) return "YouTube 480p";
-      if (low.contains("itag=134")) return "YouTube 360p";
+      String il = itagLabel(url);
+      if (!il.isEmpty()) return il;
       return "YouTube فيديو";
     }
     java.util.regex.Matcher q = java.util.regex.Pattern.compile("(?i)(?<![0-9])(2160|1440|1080|720|480|360|240|144)p").matcher(url);
@@ -288,7 +307,7 @@ public class Engine extends CordovaPlugin {
     if (android.os.Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
     s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
     WebView.setWebContentsDebuggingEnabled(false);
-    CookieManager.getInstance().setAcceptThirdPartyCookies(w, false);
+    CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
     w.addJavascriptInterface(new Bridge(), "WVaultBridge");
 
     w.setWebViewClient(new WebViewClient() {
@@ -378,11 +397,8 @@ public class Engine extends CordovaPlugin {
               } else if (!u.matches("(?i).*\\.(ts|m4s)(\\?|#|$)") && !isAdUrl(u) && t.videos.size() < 100) {
                 String key = k(u);
                 boolean isNew = t.videos.put(key, u) == null;
-                if (q != null && !q.isEmpty()) {
-                  t.videoLabels.put(key, q);
-                } else if (!t.videoLabels.containsKey(key)) {
-                  t.videoLabels.put(key, labelFromUrl(u, t.host));
-                }
+                if (q != null && !q.isEmpty()) t.videoLabels.put(key, q);
+                else if (!t.videoLabels.containsKey(key)) t.videoLabels.put(key, labelFromUrl(u, t.host));
                 if (audio != null && !audio.isEmpty() && audio.startsWith("http")) {
                   t.ytAudio = audio;
                   t.videoAudio.put(key, audio);
@@ -434,12 +450,22 @@ public class Engine extends CordovaPlugin {
 
   private static String k(String url) { Uri u = Uri.parse(url); return u.getHost() + (u.getPath() == null ? "" : u.getPath()); }
 
-  static class Job { long id; String url, audioUrl, name, agent, referer, mime, uri, tag; boolean hls; int hlsDone; long hlsBytes; volatile long done, size = -1; volatile int status = 1, reason, turn; }
+  static class Job {
+    long id; String url, audioUrl, name, agent, referer, mime, uri, tag;
+    boolean hls, ytJs;
+    int hlsDone, ytVDone, ytADone;
+    long hlsBytes;
+    volatile long done, size = -1;
+    volatile int status = 1, reason, turn;
+  }
   private final Map<Long, Job> jobs = new java.util.concurrent.ConcurrentHashMap<>();
   private boolean loaded;
 
   private android.content.SharedPreferences store() { return cordova.getActivity().getSharedPreferences("downloads", Context.MODE_PRIVATE); }
   private File part(Job x) { return new File(cordova.getActivity().getExternalFilesDir(null), x.id + ".part"); }
+  private File ytVPart(Job x) { return new File(cordova.getActivity().getExternalFilesDir(null), x.id + ".vpart"); }
+  private File ytAPart(Job x) { return new File(cordova.getActivity().getExternalFilesDir(null), x.id + ".apart"); }
+  private File ytOut(Job x) { return new File(cordova.getActivity().getExternalFilesDir(null), x.id + ".out.mp4"); }
 
   private synchronized void loadJobs() {
     if (loaded) return; loaded = true;
@@ -452,9 +478,11 @@ public class Engine extends CordovaPlugin {
         x.agent = o.optString("agent", null); x.referer = o.optString("referer", null); x.mime = o.optString("mime", null);
         x.uri = o.optString("uri", null); x.tag = o.optString("tag", null); x.size = o.optLong("size", -1);
         x.hls = o.optBoolean("hls", false); x.hlsDone = o.optInt("hlsDone", 0); x.hlsBytes = o.optLong("hlsBytes", 0);
+        x.ytJs = o.optBoolean("ytJs", false);
         int st = o.getInt("status"); x.status = st == 8 || st == 16 ? st : 4; x.reason = o.optInt("reason");
-        x.done = st == 8 ? x.size : part(x).length();
+        x.done = st == 8 ? x.size : (x.ytJs ? ytVPart(x).length() + ytAPart(x).length() : part(x).length());
         if (x.hls && st != 8) { x.status = 4; x.done = Math.max(0, part(x).length()); }
+        if (x.ytJs && st != 8) { x.status = 4; x.reason = 1004; }
         if ((x.url.startsWith("data:") || x.url.startsWith("blob:")) && st != 8) { x.status = 16; x.reason = 1004; }
         jobs.put(x.id, x);
       }
@@ -462,7 +490,7 @@ public class Engine extends CordovaPlugin {
   }
 
   private JSONObject json(Job x) throws JSONException {
-    return new JSONObject().put("id", x.id).put("url", x.url).put("audioUrl", x.audioUrl).put("name", x.name).put("agent", x.agent).put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag).put("hls", x.hls).put("hlsDone", x.hlsDone).put("hlsBytes", x.hlsBytes).put("size", x.size).put("done", x.done).put("status", x.status).put("reason", x.reason);
+    return new JSONObject().put("id", x.id).put("url", x.url).put("audioUrl", x.audioUrl).put("name", x.name).put("agent", x.agent).put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag).put("hls", x.hls).put("hlsDone", x.hlsDone).put("hlsBytes", x.hlsBytes).put("ytJs", x.ytJs).put("size", x.size).put("done", x.done).put("status", x.status).put("reason", x.reason);
   }
   private synchronized void saveJobs() { JSONArray list = new JSONArray(); try { for (Job x : jobs.values()) list.put(json(x)); } catch (JSONException ignored) {} store().edit().putString("jobs", list.toString()).apply(); }
 
@@ -485,7 +513,7 @@ public class Engine extends CordovaPlugin {
       });
     } else if (action.equals("dlpause") && x.status < 4) { x.turn++; x.status = 4; }
     else if (action.equals("dlresume") && x.status != 8) { start(x); }
-    else if (action.equals("dlremove")) { x.turn++; jobs.remove(x.id); part(x).delete(); if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) {} }
+    else if (action.equals("dlremove")) { x.turn++; jobs.remove(x.id); part(x).delete(); ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) {} }
     saveJobs(); cb.success();
   }
 
@@ -535,6 +563,147 @@ public class Engine extends CordovaPlugin {
     jobs.put(x.id, x); start(x); saveJobs();
   }
 
+  // ===== YouTube عبر WebView fetch =====
+  private void startYtJsJob(String url, String audioUrl, String page, WebView web) {
+    if (url == null || !url.contains("googlevideo.com")) { download(url, null, null, null, page, web, audioUrl); return; }
+    loadJobs();
+    for (Job old : jobs.values()) if (old.url.equals(url) && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
+    Job x = new Job();
+    x.id = nextId.incrementAndGet();
+    x.url = cleanMediaUrl(url);
+    x.audioUrl = (audioUrl != null && !audioUrl.isEmpty()) ? cleanMediaUrl(audioUrl) : null;
+    x.referer = page;
+    x.ytJs = true;
+    x.name = "youtube_" + x.id + ".mp4";
+    x.mime = "video/mp4";
+    x.status = 2; x.size = -1; x.done = 0;
+    ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete();
+    jobs.put(x.id, x); saveJobs();
+    runYtJs(x, web);
+  }
+
+  private void runYtJs(Job x, WebView web) {
+    if (web == null) { x.status = 16; x.reason = 1004; saveJobs(); return; }
+    x.status = 2; x.reason = 0; x.ytVDone = 0; x.ytADone = (x.audioUrl == null || x.audioUrl.isEmpty()) ? 1 : 0;
+    x.turn++;
+    final long id = x.id;
+    final String vurl = JSONObject.quote(x.url);
+    final String aurl = (x.audioUrl != null && !x.audioUrl.isEmpty()) ? JSONObject.quote(x.audioUrl) : "null";
+    final long vHave = ytVPart(x).exists() ? ytVPart(x).length() : 0;
+    final long aHave = ytAPart(x).exists() ? ytAPart(x).length() : 0;
+    final long jobTurn = x.turn;
+    String js =
+      "(function(){"
+      + "if(window.__wvYtCancel)window.__wvYtCancel();"
+      + "var turn=" + jobTurn + ";window.__wvYtTurn=turn;"
+      + "window.__wvYtCancel=function(){window.__wvYtTurn=-1;};"
+      + "function alive(){return window.__wvYtTurn===turn;}"
+      + "var CH=262144;"
+      + "function fetchPart(kind,url,start){"
+      + "if(!url)return Promise.resolve();"
+      + "if(!alive())return Promise.resolve();"
+      + "var headers={'Range':'bytes='+start+'-'+(start+CH-1)};"
+      + "return fetch(url,{credentials:'include',headers:headers}).then(function(r){"
+      + "if(!r.ok&&r.status!==206)throw new Error('HTTP '+r.status);"
+      + "var total=0;var cr=r.headers.get('content-range');"
+      + "if(cr&&cr.indexOf('/')>=0)total=parseInt(cr.split('/')[1],10)||0;"
+      + "else{var cl=r.headers.get('content-length');if(cl)total=parseInt(cl,10)||0;}"
+      + "return r.arrayBuffer().then(function(buf){"
+      + "if(!alive())return;"
+      + "var bytes=new Uint8Array(buf);var s='';var step=8192;"
+      + "for(var i=0;i<bytes.length;i+=step)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+step));"
+      + "var b64=btoa(s);"
+      + "var isLast=(r.status===200)||(total>0&&start+bytes.length>=total);"
+      + "window.WVaultBridge.ytChunk(" + id + ",kind,b64,isLast,total);"
+      + "if(!isLast)return fetchPart(kind,url,start+bytes.length);"
+      + "});"
+      + "}).catch(function(e){window.WVaultBridge.ytError(" + id + ",kind,String(e&&e.message||e));});"
+      + "}"
+      + "fetchPart(0," + vurl + "," + vHave + ");"
+      + "fetchPart(1," + aurl + "," + aHave + ");"
+      + "})();";
+    cordova.getActivity().runOnUiThread(() -> web.evaluateJavascript(js, null));
+  }
+
+  private class Bridge {
+    private final Map<Long, FileOutputStream> streams = new java.util.concurrent.ConcurrentHashMap<>();
+    @android.webkit.JavascriptInterface public void blobChunk(long id, String b64, boolean last) {
+      Job x = jobs.get(id); if (x == null) return;
+      try {
+        File f = part(x); FileOutputStream out = streams.get(id); if (out == null) { out = new FileOutputStream(f, false); streams.put(id, out); }
+        if (b64 != null && !b64.isEmpty()) { byte[] bytes = Base64.decode(b64, Base64.DEFAULT); out.write(bytes); synchronized (x) { x.done += bytes.length; } }
+        if (last) {
+          out.close(); streams.remove(id); long len = f.length();
+          if (len == 0) { f.delete(); x.status = 16; x.reason = 1004; }
+          else { x.done = len; x.size = len; publish(x, f); x.status = 8; toast("اكتمل تنزيل " + x.name); }
+          saveJobs();
+        }
+      } catch (Exception e) { try { FileOutputStream o = streams.remove(id); if (o != null) o.close(); } catch (Exception ignored) {} x.status = 16; x.reason = 1004; saveJobs(); }
+    }
+
+    @android.webkit.JavascriptInterface public void ytChunk(long id, int kind, String b64, boolean last, long total) {
+      Job x = jobs.get(id); if (x == null) return;
+      if (x.turn != x.turn) {}
+      try {
+        File f = kind == 0 ? ytVPart(x) : ytAPart(x);
+        byte[] bytes = (b64 != null && !b64.isEmpty()) ? Base64.decode(b64, Base64.DEFAULT) : new byte[0];
+        try (FileOutputStream out = new FileOutputStream(f, true)) { if (bytes.length > 0) out.write(bytes); }
+        synchronized (x) {
+          x.done += bytes.length;
+          if (total > 0 && (x.size < total)) x.size = total;
+          if (kind == 0 && total > 0) {
+            if (x.audioUrl != null && !x.audioUrl.isEmpty() && x.size > 0) x.size = Math.max(x.size, total);
+          }
+          if (last) {
+            if (kind == 0) x.ytVDone = 1; else x.ytADone = 1;
+          }
+        }
+        saveJobs();
+        if (x.ytVDone == 1 && x.ytADone == 1) finishYtJob(x);
+      } catch (Exception e) {
+        x.status = 16; x.reason = 1004; saveJobs();
+      }
+    }
+
+    @android.webkit.JavascriptInterface public void ytError(long id, int kind, String msg) {
+      Job x = jobs.get(id); if (x == null) return;
+      if (kind == 0) {
+        x.status = 16;
+        x.reason = (msg != null && msg.contains("403")) ? 403 : 1004;
+        saveJobs();
+      } else {
+        x.ytADone = 1; // تجاهل الصوت ونكمل بالفيديو
+        saveJobs();
+        if (x.ytVDone == 1) finishYtJob(x);
+      }
+    }
+  }
+
+  private void finishYtJob(Job x) {
+    if (x.status == 8 || x.status == 16) return;
+    cordova.getThreadPool().execute(() -> {
+      try {
+        File vf = ytVPart(x), af = ytAPart(x), out = ytOut(x);
+        if (!vf.exists() || vf.length() <= 0) throw new IOException("empty video");
+        boolean merged = false;
+        if (af.exists() && af.length() > 0) {
+          merged = muxAV(vf, af, out);
+        }
+        File toPublish = (merged && out.exists() && out.length() > 0) ? out : vf;
+        if (toPublish == vf) { x.name = x.name.replaceAll("(?i)\\.mp4$", "_v.mp4"); }
+        publish(x, toPublish);
+        x.size = toPublish.length(); x.done = toPublish.length();
+        x.status = 8; x.ytJs = false;
+        toast(merged ? "اكتمل تنزيل " + x.name : "تم تنزيل الفيديو بدون دمج الصوت");
+      } catch (Exception e) {
+        x.status = 16; x.reason = String.valueOf(e.getMessage()).contains("403") ? 403 : 1004;
+      } finally {
+        try { ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); } catch (Exception ignored) {}
+        saveJobs();
+      }
+    });
+  }
+
   private void downloadData(String url, String mime) {
     try {
       int comma = url.indexOf(','); if (comma < 0) return;
@@ -561,24 +730,14 @@ public class Engine extends CordovaPlugin {
     cordova.getActivity().runOnUiThread(() -> w.evaluateJavascript(js, null));
   }
 
-  private class Bridge {
-    private final Map<Long, FileOutputStream> streams = new java.util.concurrent.ConcurrentHashMap<>();
-    @android.webkit.JavascriptInterface public void blobChunk(long id, String b64, boolean last) {
-      Job x = jobs.get(id); if (x == null) return;
-      try {
-        File f = part(x); FileOutputStream out = streams.get(id); if (out == null) { out = new FileOutputStream(f, false); streams.put(id, out); }
-        if (b64 != null && !b64.isEmpty()) { byte[] bytes = Base64.decode(b64, Base64.DEFAULT); out.write(bytes); synchronized (x) { x.done += bytes.length; } }
-        if (last) {
-          out.close(); streams.remove(id); long len = f.length();
-          if (len == 0) { f.delete(); x.status = 16; x.reason = 1004; }
-          else { x.done = len; x.size = len; publish(x, f); x.status = 8; toast("اكتمل تنزيل " + x.name); }
-          saveJobs();
-        }
-      } catch (Exception e) { try { FileOutputStream o = streams.remove(id); if (o != null) o.close(); } catch (Exception ignored) {} x.status = 16; x.reason = 1004; saveJobs(); }
+  private void start(Job x) {
+    if (x.ytJs) {
+      Tab t = tabs.get(current);
+      runYtJs(x, t != null ? t.web : null);
+      return;
     }
+    int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetch(x, turn));
   }
-
-  private void start(Job x) { int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetch(x, turn)); }
 
   private void fetch(Job x, int turn) {
     if (x.hls) { fetchHls(x, turn); return; }
@@ -614,10 +773,9 @@ public class Engine extends CordovaPlugin {
         x.done = have;
         if (turn != x.turn) return;
         x.status = 2; saveJobs();
-        long got = 0;
         try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file, have > 0)) {
           byte[] buf = new byte[65536];
-          for (int n; turn == x.turn && (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); x.done += n; got += n; }
+          for (int n; turn == x.turn && (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); x.done += n; }
         }
         if (turn != x.turn) return;
         if (x.done <= 0 || file.length() <= 0) throw new IOException("empty file");
@@ -916,20 +1074,24 @@ public class Engine extends CordovaPlugin {
     toast("جاري فحص الفيديو…");
     cordova.getThreadPool().execute(() -> {
       List<java.util.concurrent.Callable<Long>> checks = new ArrayList<>();
-      for (String url : urls) checks.add(() -> isHls(url) ? -1L : videoSize(url, agent, page));
+      for (String url : urls) {
+        if (url.contains("googlevideo.com")) { checks.add(() -> -2L); continue; }
+        checks.add(() -> isHls(url) ? -1L : videoSize(url, agent, page));
+      }
       long[] sizes = new long[urls.size()]; Arrays.fill(sizes, -1);
       try {
         List<java.util.concurrent.Future<Long>> results = cordova.getThreadPool().invokeAll(checks, 8, java.util.concurrent.TimeUnit.SECONDS);
         for (int i = 0; i < sizes.length; i++) try { sizes[i] = results.get(i).get(); } catch (Exception ignored) {}
       } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
       List<String> found = new ArrayList<>(), names = new ArrayList<>(), audios = new ArrayList<>();
-      Set<String> seen = new HashSet<>(), seenUrl = new HashSet<>();
-      for (int i = 0; i < sizes.length; i++) {
+      Set<String> seenUrl = new HashSet<>();
+      for (int i = 0; i < urls.size(); i++) {
         String url = cleanMediaUrl(urls.get(i));
         if (url == null || isAdUrl(url)) continue;
         if (!seenUrl.add(url)) continue;
         boolean hls = isHls(url);
-        if (sizes[i] > 0 && sizes[i] < 50000) continue;
+        boolean yt = url.contains("googlevideo.com");
+        if (!yt && sizes[i] > 0 && sizes[i] < 50000) continue;
         String key = k(url);
         String label = t.videoLabels.get(key);
         if (label == null || label.isEmpty()) label = labelFromUrl(url, t.host);
@@ -941,18 +1103,19 @@ public class Engine extends CordovaPlugin {
         if (!isAudioOnly && audio != null && !audio.isEmpty() && !label.contains("+ صوت") && !label.contains("(فيديو+صوت)")) {
           label = label + " + صوت";
         }
-        String file = String.valueOf(Uri.parse(url).getLastPathSegment());
-        if (file == null || file.equals("null") || file.equals("videoplayback") || file.isEmpty()) {
-          file = (isAudioOnly ? "audio" : "video") + ".mp4";
-        }
-        String size = hls ? "بث متقطع — بيتجمع في ملف واحد" : (sizes[i] > 0 ? String.format(Locale.US, "%.1f MB", sizes[i] / 1048576.0) : "حجم غير معروف");
-        if (sizes[i] > 0 && !seen.add(file + ":" + sizes[i] + ":" + label)) continue;
+        String file = yt ? "YouTube (WebView)" : String.valueOf(Uri.parse(url).getLastPathSegment());
+        if (file == null || file.equals("null") || file.equals("videoplayback") || file.isEmpty()) file = (isAudioOnly ? "audio" : "video") + ".mp4";
+        String size;
+        if (yt) size = "جاهز للتحميل عبر WebView";
+        else if (hls) size = "بث متقطع — بيتجمع في ملف واحد";
+        else if (sizes[i] > 0) size = String.format(Locale.US, "%.1f MB", sizes[i] / 1048576.0);
+        else size = "حجم غير معروف";
         found.add(url); audios.add(audio == null ? "" : audio);
         names.add(label + " — " + size + "\n" + file);
       }
       cordova.getActivity().runOnUiThread(() -> {
         choosing = false; if (cordova.getActivity().isFinishing() || tabs.get(current) != t || !visible) return;
-        if (found.isEmpty()) { toast("لا توجد روابط فيديو قابلة للتحميل"); return; }
+        if (found.isEmpty()) { toast("لا توجد روابط فيديو قابلة للتحميل — شغّل الفيديو أولاً"); return; }
         final float density = cordova.getActivity().getResources().getDisplayMetrics().density; final int pad = (int) (16 * density);
         android.widget.LinearLayout panel = new android.widget.LinearLayout(cordova.getActivity()); panel.setOrientation(android.widget.LinearLayout.VERTICAL); panel.setPadding(pad, pad, pad, pad); panel.setBackgroundColor(0xFF0B2028);
         android.widget.TextView heading = new android.widget.TextView(cordova.getActivity()); heading.setText("تم العثور على فيديو  ▣\n" + (title == null || title.isEmpty() ? "الفيديو المكتشف" : title)); heading.setTextColor(0xFFEAFBFF); heading.setTextSize(19); heading.setGravity(android.view.Gravity.CENTER); heading.setPadding(0, 0, 0, pad); panel.addView(heading);
@@ -970,7 +1133,13 @@ public class Engine extends CordovaPlugin {
         android.graphics.drawable.GradientDrawable green = new android.graphics.drawable.GradientDrawable(); green.setColor(0xFF008C3A); green.setCornerRadius(30 * density); downloadButton.setBackground(green);
         android.widget.LinearLayout.LayoutParams buttonLp = new android.widget.LinearLayout.LayoutParams(-1, -2); buttonLp.topMargin = (int) (10 * density); panel.addView(downloadButton, buttonLp);
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(cordova.getActivity()).setView(panel).setNegativeButton("إلغاء", null).create();
-        downloadButton.setOnClickListener(v -> { int choice = selected[0]; String chosenAudio = audios.get(choice); download(found.get(choice), agent, null, "video/mp4", page, t.web, chosenAudio); toast("بدأ التنزيل"); dialog.dismiss(); });
+        downloadButton.setOnClickListener(v -> {
+          int choice = selected[0];
+          String chosen = found.get(choice), chosenAudio = audios.get(choice);
+          if (chosen.contains("googlevideo.com")) startYtJsJob(chosen, chosenAudio, page, t.web);
+          else download(chosen, agent, null, "video/mp4", page, t.web, chosenAudio);
+          toast("بدأ التنزيل"); dialog.dismiss();
+        });
         dialog.show();
       });
     });
