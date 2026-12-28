@@ -33,6 +33,7 @@ public class Engine extends CordovaPlugin {
     volatile String host = "";
     int blocked;
     boolean dashNotified;
+    volatile String ytAudio = "";
     final Map<String, String> videos = Collections.synchronizedMap(new LinkedHashMap<>());
     final Map<String, String> videoLabels = Collections.synchronizedMap(new HashMap<>());
     final Map<String, String> videoAudio = Collections.synchronizedMap(new HashMap<>());
@@ -58,17 +59,18 @@ public class Engine extends CordovaPlugin {
     + "function isM(u){return typeof u==='string'&&/(\\.m3u8|\\.mp4|\\.webm|\\.m4v|\\.mov|videoplayback|\\/video\\/tos\\/|mime_type=video_mp4|playwm|play_addr)(\\?|#|$)/i.test(u);}"
     + "function scanYouTube(){try{"
     + "var pr=window.ytInitialPlayerResponse;"
-    + "if(!pr){var el=document.querySelector('#movie_player');if(el&&el.getPlayerResponse)pr=el.getPlayerResponse();}"
+    + "if(!pr){var els=document.querySelectorAll('#movie_player,#shorts-player,ytd-player');for(var k=0;k<els.length;k++){try{if(els[k].getPlayerResponse){var r=els[k].getPlayerResponse();if(r&&r.streamingData){pr=r;break;}}}catch(e){}}}"
+    + "if(!pr&&window.ytplayer&&window.ytplayer.config&&window.ytplayer.config.args){try{pr=JSON.parse(window.ytplayer.config.args.player_response||'{}');}catch(e){}}"
     + "if(!pr||!pr.streamingData)return;var sd=pr.streamingData;"
     + "var auds=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^audio\\/mp4/i.test(f.mimeType||'');});"
     + "auds.sort(function(a,b){return (b.bitrate||0)-(a.bitrate||0);});"
     + "var bestAudio=auds.length?auds[0].url:'';"
-    + "(sd.formats||[]).forEach(function(f){if(f&&f.url)send('media',f.url,f.qualityLabel||'','');});"
-    + "var vids=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^video\\/mp4/i.test(f.mimeType||'')&&(/avc1/i.test(f.mimeType||'')||!f.mimeType);});"
+    + "(sd.formats||[]).forEach(function(f){if(f&&f.url){var q=f.qualityLabel||'';send('media',f.url,q+' (فيديو+صوت)',bestAudio);}});"
+    + "var vids=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^video\\/mp4/i.test(f.mimeType||'')&&(/avc1/i.test(f.mimeType||''));});"
     + "if(!vids.length)vids=(sd.adaptiveFormats||[]).filter(function(f){return f&&f.url&&/^video\\//i.test(f.mimeType||'');});"
     + "vids.sort(function(a,b){return (b.height||b.width||0)-(a.height||a.width||0);});"
     + "vids.slice(0,4).forEach(function(f){var q=(f.qualityLabel||(f.height?f.height+'p':''))+(bestAudio?' (فيديو+صوت)':' (فيديو فقط)');send('media',f.url,q,bestAudio);});"
-    + "if(bestAudio)send('media',bestAudio,'صوت '+(auds[0].bitrate?Math.round(auds[0].bitrate/1000)+'k':''),'');"
+    + "if(bestAudio)send('media',bestAudio,'YouTube صوت'+(auds[0].bitrate?' '+Math.round(auds[0].bitrate/1000)+'k':''),'');"
     + "}catch(e){}}"
     + "function scanTikTok(){try{"
     + "var BS=String.fromCharCode(92);"
@@ -140,18 +142,41 @@ public class Engine extends CordovaPlugin {
   private static String cleanMediaUrl(String u) {
     if (u == null) return null;
     String low = u.toLowerCase(Locale.US);
-    if (low.contains("tiktok") || low.contains("musical.ly") || low.contains("byteoversea") || low.contains("ibytedtos") || low.contains("tiktokv") || low.contains("tiktokcdn")) {
+    if (low.contains("googlevideo.com")) {
+      u = u.replaceAll("(?i)([?&])(range|rn|rbuf|ump|srfvp)=[^&]*", "$1");
+      u = u.replaceAll("\\?&+", "?").replaceAll("&&+", "&").replaceAll("[?&]$", "");
+    }
+    if (low.contains("tiktok") || low.contains("byteoversea") || low.contains("ibytedtos") || low.contains("musical.ly") || low.contains("tiktokcdn") || low.contains("tiktokv")) {
       u = u.replace("playwm", "play");
       u = u.replace("watermark=1", "watermark=0");
     }
     return u;
   }
 
+  private static boolean isYtAudioUrl(String url) {
+    if (url == null) return false;
+    String low = url.toLowerCase(Locale.US);
+    return low.contains("googlevideo.com") && (low.contains("mime=audio") || low.matches(".*[?&]itag=(140|139|251|250|249|171|172|233|234)(&|$).*"));
+  }
+
+  private static boolean isYtVideoUrl(String url) {
+    if (url == null) return false;
+    String low = url.toLowerCase(Locale.US);
+    return low.contains("googlevideo.com") && (low.contains("mime=video") || low.matches(".*[?&]itag=(18|22|37|38|43|44|45|46|133|134|135|136|137|138|160|212|264|298|299|303|308|315|313|302|300|301|309|310|311|312|314|316)(&|$).*"));
+  }
+
+  private static boolean isTikTokUrl(String url) {
+    if (url == null) return false;
+    String low = url.toLowerCase(Locale.US);
+    return (low.contains("tiktok") || low.contains("byteoversea") || low.contains("musical.ly") || low.contains("ibytedtos") || low.contains("tiktokv") || low.contains("tiktokcdn"))
+      && (low.contains("/video/tos/") || low.contains("mime_type=video") || low.contains("play_addr") || low.contains("playwm") || low.contains(".mp4"));
+  }
+
   private static String labelFromUrl(String url, String pageHost) {
     String low = url == null ? "" : url.toLowerCase(Locale.US);
     if (low.contains("tiktok") || low.contains("byteoversea") || low.contains("musical.ly") || low.contains("ibytedtos") || low.contains("tiktokcdn") || low.contains("tiktokv")) return "TikTok";
     if (low.contains("googlevideo") || low.contains("youtube")) {
-      if (low.contains("mime=audio") || low.matches(".*itag=(140|139|251|250|249|171|172).*")) return "YouTube صوت";
+      if (isYtAudioUrl(url)) return "YouTube صوت";
       if (low.contains("itag=22")) return "YouTube 720p";
       if (low.contains("itag=18")) return "YouTube 360p";
       if (low.contains("itag=137")) return "YouTube 1080p";
@@ -272,13 +297,40 @@ public class Engine extends CordovaPlugin {
         String lowFull = full == null ? "" : full.toLowerCase(Locale.US);
         String lowPath = path == null ? "" : path.toLowerCase(Locale.US);
         boolean mediaPath = lowPath.matches(".*\\.(mp4|webm|m4v|mov|m3u8)$") || lowFull.contains(".mp4?") || lowFull.contains(".m3u8?");
-        boolean ytVideo = from != null && from.contains("googlevideo.com") && (lowFull.contains("mime=video") || lowFull.contains("itag=18") || lowFull.contains("itag=22") || lowFull.contains("itag=137") || lowFull.contains("itag=136") || lowFull.contains("itag=135") || lowFull.contains("itag=134") || lowFull.contains("itag=133"));
-        boolean tiktokVideo = from != null && (from.contains("tiktok") || from.contains("byteoversea") || from.contains("musical.ly") || from.contains("ibytedtos") || from.contains("tiktokv") || from.contains("tiktokcdn")) && (lowFull.contains("/video/tos/") || lowFull.contains("mime_type=video") || lowPath.endsWith(".mp4") || lowFull.contains("play_addr") || lowFull.contains("playwm"));
-        if ((mediaPath || ytVideo || tiktokVideo) && from != null && !matches(block, from) && !matches(third, from) && !isAdUrl(full) && t.videos.size() < 100) {
+        boolean ytAudioReq = isYtAudioUrl(full);
+        boolean ytVideoReq = isYtVideoUrl(full);
+        boolean tiktokVideo = isTikTokUrl(full);
+
+        if ((mediaPath || ytAudioReq || ytVideoReq || tiktokVideo) && from != null && !matches(block, from) && !matches(third, from) && !isAdUrl(full)) {
           String cleanU = cleanMediaUrl(full);
-          String key = k(cleanU);
-          if (t.videos.put(key, cleanU) == null) v.post(() -> showVideoButton());
+          if (cleanU != null && cleanU.startsWith("http") && t.videos.size() < 100) {
+            String key = k(cleanU);
+            if (ytAudioReq) {
+              t.ytAudio = cleanU;
+              boolean isNew = t.videos.put(key, cleanU) == null;
+              if (!t.videoLabels.containsKey(key)) t.videoLabels.put(key, "YouTube صوت");
+              if (isNew) v.post(() -> showVideoButton());
+            } else {
+              boolean isNew = t.videos.put(key, cleanU) == null;
+              if (!t.videoLabels.containsKey(key)) {
+                String lbl = labelFromUrl(cleanU, t.host);
+                if (!t.ytAudio.isEmpty() && !lbl.contains("صوت") && !lbl.equals("YouTube صوت")) {
+                  t.videoAudio.put(key, t.ytAudio);
+                  lbl += " + صوت";
+                }
+                t.videoLabels.put(key, lbl);
+              } else if (!t.ytAudio.isEmpty() && !t.videoAudio.containsKey(key)) {
+                String lbl = t.videoLabels.get(key);
+                if (lbl != null && !lbl.contains("صوت")) {
+                  t.videoAudio.put(key, t.ytAudio);
+                  t.videoLabels.put(key, lbl + " + صوت");
+                }
+              }
+              if (isNew) v.post(() -> showVideoButton());
+            }
+          }
         }
+
         if (!enabled || r.isForMainFrame() || matches(off, t.host)) return null;
         String h = r.getUrl().getHost();
         if (h == null) return null;
@@ -300,7 +352,11 @@ public class Engine extends CordovaPlugin {
         return false;
       }
 
-      @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) { String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; t.dashNotified = false; t.videos.clear(); t.videoLabels.clear(); t.videoAudio.clear(); showVideoButton(); emit("page", id, url, 0); }
+      @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap f) {
+        String h = Uri.parse(url).getHost(); t.host = h == null ? "" : h; t.blocked = 0; t.dashNotified = false;
+        t.videos.clear(); t.videoLabels.clear(); t.videoAudio.clear(); t.ytAudio = "";
+        showVideoButton(); emit("page", id, url, 0);
+      }
       @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(CAPTURE_JS, null); if (enabled && obsEnabled && !matches(off, t.host)) v.evaluateJavascript(OBS_JS, null); }
       @Override public void onLoadResource(WebView v, String url) {}
       @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); }
@@ -321,11 +377,25 @@ public class Engine extends CordovaPlugin {
                 if (!t.dashNotified) { t.dashNotified = true; toast("بث DASH غير مدعوم حالياً"); }
               } else if (!u.matches("(?i).*\\.(ts|m4s)(\\?|#|$)") && !isAdUrl(u) && t.videos.size() < 100) {
                 String key = k(u);
-                if (t.videos.put(key, u) == null) {
-                  if (q != null && !q.isEmpty()) t.videoLabels.put(key, q);
-                  if (audio != null && !audio.isEmpty() && audio.startsWith("http")) t.videoAudio.put(key, audio);
-                  showVideoButton();
+                boolean isNew = t.videos.put(key, u) == null;
+                if (q != null && !q.isEmpty()) {
+                  t.videoLabels.put(key, q);
+                } else if (!t.videoLabels.containsKey(key)) {
+                  t.videoLabels.put(key, labelFromUrl(u, t.host));
                 }
+                if (audio != null && !audio.isEmpty() && audio.startsWith("http")) {
+                  t.ytAudio = audio;
+                  t.videoAudio.put(key, audio);
+                  String lbl = t.videoLabels.get(key);
+                  if (lbl != null && !lbl.contains("صوت")) t.videoLabels.put(key, lbl + " + صوت");
+                } else if (!t.ytAudio.isEmpty() && !isYtAudioUrl(u) && !t.videoAudio.containsKey(key)) {
+                  String lbl = t.videoLabels.get(key);
+                  if (lbl != null && !lbl.contains("صوت")) {
+                    t.videoAudio.put(key, t.ytAudio);
+                    t.videoLabels.put(key, lbl + " + صوت");
+                  }
+                }
+                if (isNew) showVideoButton();
               }
             }
           } catch (Exception ignored) {}
@@ -427,7 +497,7 @@ public class Engine extends CordovaPlugin {
   private void download(String url, String agent, String disposition, String mime, String referer, WebView source, String audioUrl) {
     if (url == null) return;
     url = cleanMediaUrl(url);
-    if (audioUrl != null) audioUrl = cleanMediaUrl(audioUrl);
+    if (audioUrl != null && !audioUrl.isEmpty()) audioUrl = cleanMediaUrl(audioUrl); else audioUrl = null;
     if (isAdUrl(url)) { toast("رابط إعلاني محظور"); return; }
     if (url.startsWith("data:")) { downloadData(url, mime); return; }
     if (url.startsWith("blob:")) { downloadBlob(source, url, mime); return; }
@@ -447,7 +517,7 @@ public class Engine extends CordovaPlugin {
     if (audioUrl != null && !audioUrl.isEmpty()) {
       x.audioUrl = audioUrl; x.name = (yt ? "youtube_" : "video_") + x.id + ".mp4"; x.mime = "video/mp4";
     } else if (yt) {
-      boolean audioOnly = url.toLowerCase(Locale.US).contains("mime=audio") || url.toLowerCase(Locale.US).matches(".*itag=(140|139|251|250|249|171|172).*");
+      boolean audioOnly = isYtAudioUrl(url);
       x.name = "youtube_" + x.id + (audioOnly ? ".m4a" : ".mp4"); x.mime = audioOnly ? "audio/mp4" : "video/mp4";
     } else if (tt) {
       x.name = "tiktok_" + x.id + ".mp4"; x.mime = "video/mp4";
@@ -514,23 +584,52 @@ public class Engine extends CordovaPlugin {
     if (x.hls) { fetchHls(x, turn); return; }
     if (x.audioUrl != null && !x.audioUrl.isEmpty()) { fetchPair(x, turn); return; }
     synchronized (x) {
-      if (turn != x.turn) return; HttpURLConnection c = null;
+      if (turn != x.turn) return;
+      HttpURLConnection c = null;
+      File file = part(x);
       try {
-        File file = part(x); long have = file.length(); c = (HttpURLConnection) new URL(x.url).openConnection();
-        c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setRequestProperty("User-Agent", x.agent); c.setRequestProperty("Accept-Encoding", "identity");
+        long have = file.length();
+        String fetchUrl = cleanMediaUrl(x.url);
+        boolean isYt = fetchUrl.toLowerCase(Locale.US).contains("googlevideo.com");
+        c = (HttpURLConnection) new URL(fetchUrl).openConnection();
+        c.setInstanceFollowRedirects(true);
+        c.setConnectTimeout(15000); c.setReadTimeout(30000);
+        c.setRequestProperty("User-Agent", x.agent);
+        c.setRequestProperty("Accept-Encoding", "identity");
         if (x.referer != null) c.setRequestProperty("Referer", x.referer);
-        String cookie = CookieManager.getInstance().getCookie(x.url); if (cookie != null) c.setRequestProperty("Cookie", cookie);
-        if (have > 0) { c.setRequestProperty("Range", "bytes=" + have + "-"); if (x.tag != null) c.setRequestProperty("If-Range", x.tag); }
+        if (isYt) c.setRequestProperty("Origin", "https://www.youtube.com");
+        String cookie = CookieManager.getInstance().getCookie(fetchUrl); if (cookie != null) c.setRequestProperty("Cookie", cookie);
+        if (have > 0) {
+          c.setRequestProperty("Range", "bytes=" + have + "-");
+          if (x.tag != null) c.setRequestProperty("If-Range", x.tag);
+        } else if (isYt) {
+          c.setRequestProperty("Range", "bytes=0-");
+        }
         int code = c.getResponseCode();
-        if (code == 200) have = 0; else if (code != 206) { if (code == 416) file.delete(); x.reason = code; throw new IOException(); }
+        if (code == 200) have = 0;
+        else if (code != 206) { if (code == 416) file.delete(); x.reason = code; throw new IOException("HTTP " + code); }
         String tag = c.getHeaderField("ETag"); x.tag = tag != null && !tag.startsWith("W/") ? tag : c.getHeaderField("Last-Modified");
-        long len = c.getContentLengthLong(); x.size = len >= 0 ? have + len : -1; x.done = have; if (turn != x.turn) return;
+        long len = c.getContentLengthLong();
+        x.size = len > 0 ? have + len : (len == 0 ? 0 : -1);
+        x.done = have;
+        if (turn != x.turn) return;
         x.status = 2; saveJobs();
-        try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file, have > 0)) { byte[] buf = new byte[65536]; for (int n; turn == x.turn && (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); x.done += n; } }
-        if (turn != x.turn) return; if (x.size > 0 && x.done < x.size) throw new IOException();
+        long got = 0;
+        try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file, have > 0)) {
+          byte[] buf = new byte[65536];
+          for (int n; turn == x.turn && (n = in.read(buf)) > 0; ) { out.write(buf, 0, n); x.done += n; got += n; }
+        }
+        if (turn != x.turn) return;
+        if (x.done <= 0 || file.length() <= 0) throw new IOException("empty file");
+        if (x.size > 0 && x.done < x.size) throw new IOException("incomplete");
         publish(x, file); x.size = x.done; x.status = 8; toast("اكتمل تنزيل " + x.name);
-      } catch (Exception e) { if (turn != x.turn) return; if (x.reason == 0) x.reason = String.valueOf(e.getMessage()).contains("ENOSPC") ? 1006 : 1004; x.status = 16; }
-      finally { if (c != null) c.disconnect(); }
+      } catch (Exception e) {
+        if (turn != x.turn) return;
+        String msg = String.valueOf(e.getMessage());
+        if (x.reason == 0) x.reason = msg.contains("ENOSPC") ? 1006 : (msg.contains("403") ? 403 : 1004);
+        x.status = 16;
+        try { if (file.length() == 0) file.delete(); } catch (Exception ignored) {}
+      } finally { if (c != null) c.disconnect(); }
       saveJobs();
     }
   }
@@ -538,13 +637,18 @@ public class Engine extends CordovaPlugin {
   private long downloadToFile(String url, File file, Job x, int turn) throws IOException {
     HttpURLConnection c = null;
     try {
-      c = (HttpURLConnection) new URL(url).openConnection();
+      String cleanU = cleanMediaUrl(url);
+      boolean isYt = cleanU.toLowerCase(Locale.US).contains("googlevideo.com");
+      c = (HttpURLConnection) new URL(cleanU).openConnection();
+      c.setInstanceFollowRedirects(true);
       c.setConnectTimeout(15000); c.setReadTimeout(30000);
       c.setRequestProperty("User-Agent", x.agent); c.setRequestProperty("Accept-Encoding", "identity");
       if (x.referer != null) c.setRequestProperty("Referer", x.referer);
-      String cookie = CookieManager.getInstance().getCookie(url); if (cookie != null) c.setRequestProperty("Cookie", cookie);
+      if (isYt) c.setRequestProperty("Origin", "https://www.youtube.com");
+      String cookie = CookieManager.getInstance().getCookie(cleanU); if (cookie != null) c.setRequestProperty("Cookie", cookie);
       long have = file.exists() ? file.length() : 0;
       if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+      else if (isYt) c.setRequestProperty("Range", "bytes=0-");
       int code = c.getResponseCode();
       if (code != 200 && code != 206) throw new IOException("HTTP " + code);
       if (code == 200) have = 0;
@@ -564,29 +668,37 @@ public class Engine extends CordovaPlugin {
     File vfile = part(x);
     File afile = new File(vfile.getParentFile(), x.id + ".apart");
     File out = new File(vfile.getParentFile(), x.id + ".mp4");
+    File fallback = new File(vfile.getParentFile(), x.id + "_v.mp4");
     try {
       x.status = 2; x.size = -1; x.done = 0; saveJobs();
-      vfile.delete(); afile.delete(); out.delete();
+      vfile.delete(); afile.delete(); out.delete(); fallback.delete();
       long vs = downloadToFile(x.url, vfile, x, turn);
       if (turn != x.turn) return;
+      if (vs <= 0 || vfile.length() <= 0) throw new IOException("empty video");
       x.done = vs; saveJobs();
-      long as = downloadToFile(x.audioUrl, afile, x, turn);
+      long as = 0;
+      try { as = downloadToFile(x.audioUrl, afile, x, turn); } catch (Exception ignored) {}
       if (turn != x.turn) return;
-      boolean ok = muxAV(vfile, afile, out);
-      if (ok && out.length() > 0) {
+      boolean ok = false;
+      if (as > 0 && afile.length() > 0) ok = muxAV(vfile, afile, out);
+      if (ok && out.exists() && out.length() > 0) {
         publish(x, out); x.size = x.done = out.length();
       } else {
-        if (vfile.length() > 0) {
-          File fall = new File(vfile.getParentFile(), x.id + ".mp4");
-          if (!vfile.equals(fall)) { if (!vfile.renameTo(fall)) { try (InputStream in = new FileInputStream(vfile); OutputStream o = new FileOutputStream(fall)) { byte[] buf = new byte[65536]; for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n); } } }
-          publish(x, fall); x.size = x.done = fall.length();
-        } else throw new IOException("empty");
+        try (InputStream in = new FileInputStream(vfile); OutputStream o = new FileOutputStream(fallback)) {
+          byte[] buf = new byte[65536]; for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+        }
+        if (fallback.length() <= 0) throw new IOException("empty");
+        publish(x, fallback); x.size = x.done = fallback.length();
+        toast("تم تنزيل الفيديو بدون دمج الصوت");
       }
-      x.status = 8; toast("اكتمل تنزيل " + x.name);
-      vfile.delete(); afile.delete(); out.delete();
+      x.status = 8;
+      if (ok) toast("اكتمل تنزيل " + x.name);
+      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) {}
     } catch (Exception e) {
       if (turn != x.turn) return;
-      x.reason = 1004; x.status = 16;
+      x.reason = String.valueOf(e.getMessage()).contains("403") ? 403 : 1004;
+      x.status = 16;
+      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) {}
     }
     saveJobs();
   }
@@ -745,7 +857,7 @@ public class Engine extends CordovaPlugin {
           out.write(data); x.done += data.length; x.hlsBytes += data.length; x.hlsDone = i + 1; saveJobs();
         }
       }
-      if (turn != x.turn) return; if (x.done <= 0) throw new IOException("empty");
+      if (turn != x.turn) return; if (x.done <= 0 || file.length() <= 0) throw new IOException("empty");
       File outFile = file;
       if (x.name.toLowerCase(Locale.US).endsWith(".ts")) {
         File mp4 = new File(file.getParentFile(), x.id + ".mp4");
@@ -757,17 +869,20 @@ public class Engine extends CordovaPlugin {
   }
 
   private void publish(Job x, File file) throws IOException {
+    if (file == null || !file.exists() || file.length() <= 0) throw new IOException("empty file");
     if (android.os.Build.VERSION.SDK_INT < 29) {
       try {
         File pub = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS); File dir = new File(pub, "WebVault"); if (!dir.exists()) dir.mkdirs();
         File dest = new File(dir, x.name); if (dest.exists()) dest.delete();
         try (InputStream in = new FileInputStream(file); OutputStream out = new FileOutputStream(dest)) { byte[] buf = new byte[65536]; for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n); }
+        if (dest.length() <= 0) { dest.delete(); throw new IOException("empty"); }
         x.uri = Uri.fromFile(dest).toString();
         try { android.media.MediaScannerConnection.scanFile(cordova.getActivity(), new String[]{dest.getAbsolutePath()}, new String[]{x.mime}, null); } catch (Exception ignored) {}
         file.delete(); return;
       } catch (Exception e) {
         File fb = new File(file.getParentFile(), x.name);
         if (!file.renameTo(fb)) { try (InputStream in = new FileInputStream(file); OutputStream out = new FileOutputStream(fb)) { byte[] buf = new byte[65536]; for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n); } }
+        if (fb.length() <= 0) { fb.delete(); throw new IOException("empty"); }
         x.uri = Uri.fromFile(fb).toString(); return;
       }
     }
@@ -813,18 +928,27 @@ public class Engine extends CordovaPlugin {
         String url = cleanMediaUrl(urls.get(i));
         if (url == null || isAdUrl(url)) continue;
         if (!seenUrl.add(url)) continue;
-        String file = String.valueOf(Uri.parse(url).getLastPathSegment());
         boolean hls = isHls(url);
         if (sizes[i] > 0 && sizes[i] < 50000) continue;
-        if (sizes[i] > 0 && !seen.add(file + ":" + sizes[i])) continue;
         String key = k(url);
         String label = t.videoLabels.get(key);
         if (label == null || label.isEmpty()) label = labelFromUrl(url, t.host);
         String audio = t.videoAudio.get(key);
-        if (audio != null && !audio.isEmpty() && !label.contains("صوت") && !label.contains("+صوت") && !label.contains("فيديو+صوت")) label = label + " + صوت";
+        if ((audio == null || audio.isEmpty()) && !t.ytAudio.isEmpty() && !isYtAudioUrl(url) && label != null && !label.contains("صوت")) {
+          audio = t.ytAudio;
+        }
+        boolean isAudioOnly = label != null && label.contains("صوت") && !label.contains("فيديو");
+        if (!isAudioOnly && audio != null && !audio.isEmpty() && !label.contains("+ صوت") && !label.contains("(فيديو+صوت)")) {
+          label = label + " + صوت";
+        }
+        String file = String.valueOf(Uri.parse(url).getLastPathSegment());
+        if (file == null || file.equals("null") || file.equals("videoplayback") || file.isEmpty()) {
+          file = (isAudioOnly ? "audio" : "video") + ".mp4";
+        }
         String size = hls ? "بث متقطع — بيتجمع في ملف واحد" : (sizes[i] > 0 ? String.format(Locale.US, "%.1f MB", sizes[i] / 1048576.0) : "حجم غير معروف");
+        if (sizes[i] > 0 && !seen.add(file + ":" + sizes[i] + ":" + label)) continue;
         found.add(url); audios.add(audio == null ? "" : audio);
-        names.add(label + " — " + size + "\n" + (file == null || file.equals("null") ? "video" : file));
+        names.add(label + " — " + size + "\n" + file);
       }
       cordova.getActivity().runOnUiThread(() -> {
         choosing = false; if (cordova.getActivity().isFinishing() || tabs.get(current) != t || !visible) return;
@@ -855,12 +979,27 @@ public class Engine extends CordovaPlugin {
   private long videoSize(String url, String agent, String referer) {
     HttpURLConnection c = null;
     try {
-      c = (HttpURLConnection) new URL(url).openConnection(); c.setConnectTimeout(5000); c.setReadTimeout(5000);
+      String cleanU = cleanMediaUrl(url);
+      boolean isYt = cleanU.toLowerCase(Locale.US).contains("googlevideo.com");
+      c = (HttpURLConnection) new URL(cleanU).openConnection();
+      c.setInstanceFollowRedirects(true);
+      c.setConnectTimeout(5000); c.setReadTimeout(5000);
       c.setRequestProperty("User-Agent", agent); c.setRequestProperty("Accept-Encoding", "identity"); c.setRequestProperty("Range", "bytes=0-0");
       if (referer != null) c.setRequestProperty("Referer", referer);
-      String cookie = CookieManager.getInstance().getCookie(url); if (cookie != null) c.setRequestProperty("Cookie", cookie);
-      int code = c.getResponseCode(); if (code == 200) return c.getContentLengthLong();
-      String range = c.getHeaderField("Content-Range"); if (code == 206 && range != null) return Long.parseLong(range.substring(range.lastIndexOf('/') + 1).trim());
+      if (isYt) c.setRequestProperty("Origin", "https://www.youtube.com");
+      String cookie = CookieManager.getInstance().getCookie(cleanU); if (cookie != null) c.setRequestProperty("Cookie", cookie);
+      int code = c.getResponseCode();
+      if (code == 206) {
+        String range = c.getHeaderField("Content-Range");
+        if (range != null && range.contains("/")) {
+          String total = range.substring(range.lastIndexOf('/') + 1).trim();
+          if (!total.equals("*")) return Long.parseLong(total);
+        }
+      }
+      if (code == 200 || code == 206) {
+        long cl = c.getContentLengthLong();
+        if (cl > 0) return cl;
+      }
     } catch (Exception ignored) {} finally { if (c != null) c.disconnect(); }
     return -1;
   }
