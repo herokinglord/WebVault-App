@@ -594,10 +594,9 @@ public class Engine extends CordovaPlugin {
     final long jobTurn = x.turn;
     String js =
       "(function(){"
-      + "if(window.__wvYtCancel)window.__wvYtCancel();"
-      + "var turn=" + jobTurn + ";window.__wvYtTurn=turn;"
-      + "window.__wvYtCancel=function(){window.__wvYtTurn=-1;};"
-      + "function alive(){return window.__wvYtTurn===turn;}"
+      + "window.__wvYt=window.__wvYt||{};"
+      + "var turn=" + jobTurn + ";window.__wvYt[" + id + "]=turn;"
+      + "function alive(){return window.__wvYt[" + id + "]===turn;}"
       + "var CH=262144;"
       + "function fetchPart(kind,url,start){"
       + "if(!url)return Promise.resolve();"
@@ -668,6 +667,8 @@ public class Engine extends CordovaPlugin {
     @android.webkit.JavascriptInterface public void ytError(long id, int kind, String msg) {
       Job x = jobs.get(id); if (x == null) return;
       if (kind == 0) {
+        boolean sabr = x.url.contains("sabr=1");
+        toast("خطأ YouTube: " + msg + (sabr ? " (SABR)" : ""));
         x.status = 16;
         x.reason = (msg != null && msg.contains("403")) ? 403 : 1004;
         saveJobs();
