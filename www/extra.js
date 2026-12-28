@@ -393,7 +393,7 @@ document.addEventListener('deviceready', () => {
     ta.remove();
   };
 
-  // ===== إدارة نماذج Gemini ديناميكياً =====
+  // ===== إدارة نماذج Gemini ديناميكياً + fallback =====
   const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
   let geminiModelsCache = null, geminiModelsAt = 0;
 
@@ -417,24 +417,30 @@ document.addEventListener('deviceready', () => {
     } catch (e) { return null; }
   }
 
-  function pickGeminiModel(models) {
-    if (!models || !models.length) return null;
+  function rankGeminiModels(models) {
+    if (!models || !models.length) return [];
     const rank = n => {
-      let s = 0;
-      if (/flash/i.test(n)) s += 100;
-      else if (/pro/i.test(n)) s += 50;
-      if (/preview|exp|thinking|vision|audio|tts|image/i.test(n)) s -= 40;
-      const m = n.match(/(\d+)(?:\.(\d+))?/);
+      let s = 0; const low = n.toLowerCase();
+      if (/flash-lite/.test(low)) s += 95;
+      else if (/flash/.test(low)) s += 100;
+      else if (/pro/.test(low)) s += 60;
+      if (/preview|exp|thinking|vision|audio|tts|image|embedding|gemma|aqa/.test(low)) s -= 60;
+      const m = low.match(/(\d+)(?:\.(\d+))?/);
       if (m) s += parseFloat(m[0]) * 8;
       return s;
     };
-    return [...models].sort((a, b) => rank(b) - rank(a))[0];
+    return [...models].sort((a, b) => rank(b) - rank(a));
+  }
+  function pickGeminiModel(models) {
+    const list = rankGeminiModels(models);
+    return list.length ? list[0] : null;
   }
 
   async function aiCall(prompt) {
     const p = aiCurrentProvider(), cfg = apiProviders[p], key = aiGetKey(p);
     if (!key) return { error: 'لم تُدخل مفتاح API لـ ' + cfg.name + ' — افتح ⚙️ الإعدادات' };
 
+    // ---- Gemini مع تجربة عدة موديلات عند 503/429/404 ----
     if (p === 'gemini') {
       const tryModel = async (m) => {
         const url = GEMINI_MODELS_URL + '/' + encodeURIComponent(m) + ':generateContent';
@@ -447,15 +453,15 @@ document.addEventListener('deviceready', () => {
           }));
         } catch (e) { return { error: 'فشل الاتصال: ' + e }; }
         const data = (typeof raw === 'string') ? JSON.parse(raw) : raw;
-        if (data.status === 404) return { retry404: true, msg: data.body };
-        if (data.status >= 400) {
-          let msg = data.body;
-          try {
-            const j = JSON.parse(data.body);
-            msg = (j.error && j.error.message) || (j.error && j.error.status) || data.body;
-          } catch (e) {}
-          return { error: 'HTTP ' + data.status + ': ' + String(msg).slice(0, 300) };
-        }
+        const st = data.status;
+        let msg = data.body;
+        try {
+          const j = JSON.parse(data.body);
+          msg = (j.error && j.error.message) || (j.error && j.error.status) || data.body;
+        } catch (e) {}
+        if (st === 404) return { retry: true, status: st, msg: String(msg) };
+        if (st === 503 || st === 429 || st === 500) return { busy: true, status: st, msg: String(msg) };
+        if (st >= 400) return { error: 'HTTP ' + st + ': ' + String(msg).slice(0, 300) };
         let parsed; try { parsed = JSON.parse(data.body); } catch (e) { return { error: 'رد غير صالح من Gemini' }; }
         if (parsed.promptFeedback && parsed.promptFeedback.blockReason) {
           return { error: 'تم حظر الطلب: ' + parsed.promptFeedback.blockReason };
@@ -467,29 +473,34 @@ document.addEventListener('deviceready', () => {
         return { text };
       };
 
-      let model = S.geminiModel;
-      if (!model) {
-        const models = await geminiListModels(key);
-        model = pickGeminiModel(models);
-        if (!model) return { error: 'تعذر جلب قائمة نماذج Gemini — تحقق من المفتاح أو افتح الإعدادات' };
+      let models = await geminiListModels(key);
+      if (!models || !models.length) {
+        return { error: 'تعذر جلب قائمة نماذج Gemini — تحقق من المفتاح أو الاتصال' };
       }
+      const ranked = rankGeminiModels(models);
+      const cands = [];
+      if (S.geminiModel && models.includes(S.geminiModel)) cands.push(S.geminiModel);
+      for (const m of ranked) if (!cands.includes(m)) cands.push(m);
+      const queue = cands.slice(0, 6);
 
-      let r = await tryModel(model);
-      if (r.retry404) {
-        geminiModelsCache = null;
-        const models = await geminiListModels(key);
-        const pick = pickGeminiModel(models);
-        if (pick && pick !== model) {
-          const r2 = await tryModel(pick);
-          if (r2.text) { S.geminiModel = pick; save(); return r2; }
-          if (r2.error) return r2;
+      let lastErr = null;
+      for (const m of queue) {
+        const r = await tryModel(m);
+        if (r.text) {
+          if (S.geminiModel !== m) { S.geminiModel = m; save(); }
+          return r;
         }
-        return { error: 'الموديل «' + model + '» غير متاح حالياً. افتح ⚙️ الإعدادات → «تحديث الموديل» لاختيار واحد متاح.' };
+        if (r.error) return r; // خطأ مفتاح أو طلب غير صالح: لا فائدة من تجربة غيره
+        lastErr = r;
+        await new Promise(res => setTimeout(res, 600));
       }
-      if (r.text && !S.geminiModel) { S.geminiModel = model; save(); }
-      return r;
+      if (lastErr && lastErr.busy) {
+        return { error: 'الخدمة مزدحمة حالياً (HTTP ' + lastErr.status + ') على كل الموديلات المتاحة. أعد المحاولة بعد قليل.' };
+      }
+      return { error: 'الموديل غير متاح حالياً. افتح ⚙️ الإعدادات → 🔄 تحديث تلقائي.' };
     }
 
+    // ---- OpenAI / Groq ----
     try {
       const payload = JSON.stringify({ url: cfg.url, headers: cfg.headers(key), body: JSON.stringify(cfg.body(prompt)) });
       const raw = await call('aipost', payload);
@@ -579,6 +590,10 @@ document.addEventListener('deviceready', () => {
     const card = make($('page'), 'div', '', 'card');
     const prov = apiProviders[aiCurrentProvider()];
     make(card, 'h3', '🤖 ' + prov.name);
+    if (aiCurrentProvider() === 'gemini' && S.geminiModel) {
+      const ml = make(card, 'div', 'الموديل: ' + S.geminiModel);
+      ml.style.cssText = 'font-size:11px;color:#8fdfe8;margin-bottom:8px;direction:ltr';
+    }
     const url = tab().url || '';
     const q = make(card, 'input');
     q.placeholder = 'اسأل عن الصفحة أو أي سؤال…'; q.dir = 'auto';
@@ -591,9 +606,9 @@ document.addEventListener('deviceready', () => {
     const resBox = make(card, 'div');
     resBox.style.cssText = 'display:none;background:#09232c;border:1px solid #286b77;border-radius:14px;padding:14px;margin-top:10px;max-height:400px;overflow:auto;white-space:pre-wrap;direction:auto;font-size:14px;line-height:1.7;color:#effcff';
     const send = make(card, 'button', '🚀 اسأل');
-    send.style.cssText = 'margin-top:10px;min-height:56px;font-weight:700;font-size:16px';
+    send.style.cssText = 'margin-top:10px;min-height:56px;font-weight:700;font-size:16px;width:100%';
     const copyBtn = make(card, 'button', '📋 نسخ النتيجة');
-    copyBtn.style.cssText = 'margin-top:8px;min-height:44px;display:none';
+    copyBtn.style.cssText = 'margin-top:8px;min-height:44px;display:none;width:100%';
     let last = '';
     copyBtn.onclick = () => { if (last) { copyTextAI(last); alert('تم النسخ'); } };
     send.onclick = async () => {
@@ -627,8 +642,8 @@ document.addEventListener('deviceready', () => {
     }]);
 
     const qCard = make($('page'), 'div', '', 'card');
-    const qLabel = make(qCard, 'div', '🔍 ' + apiProviders[aiCurrentProvider()].name);
-    qLabel.style.cssText = 'font-size:12px;color:#8fdfe8;margin-bottom:6px';
+    const qLabel = make(qCard, 'div', '🔍 ' + apiProviders[aiCurrentProvider()].name + (aiCurrentProvider() === 'gemini' && S.geminiModel ? ' · ' + S.geminiModel : ''));
+    qLabel.style.cssText = 'font-size:12px;color:#8fdfe8;margin-bottom:6px;direction:auto';
     const qText = make(qCard, 'div', query);
     qText.style.cssText = 'font-size:15px;color:#effcff;line-height:1.6;direction:auto;font-weight:500;word-break:break-word';
 
@@ -699,7 +714,7 @@ document.addEventListener('deviceready', () => {
   shield = () => { shieldBase(); if (!tab().url && S.on) $('shield').textContent = 'محمي ' + (S.total || 0); };
   every(2, shield);
 
-  theme.textContent += `:root{--bg:#041116;--card:#0b252e;--ink:#effcff;--on:#11d7cb;color-scheme:dark}body{background:radial-gradient(ellipse at 50% -10%,#12606b 0%,#06171d 44%,#02080b 100%);color:#effcff}header,nav{background:linear-gradient(145deg,#102e38,#06151b);border:1px solid #1a6570;box-shadow:0 0 18px #00e5ff24}header{border-radius:0 0 22px 22px}nav{border-radius:22px 22px 0 0;padding:7px 4px}header button,header input,nav button{background:linear-gradient(145deg,#183c47,#091c23);border:1px solid #286574;border-radius:14px;color:#effcff}#page{padding:12px;background:transparent}.brand{font-size:34px;letter-spacing:-.5px;margin:8px 0 18px;text-shadow:0 0 16px #00e5ff}.brand small{font-size:14px;color:#c5e7ec;margin-top:4px}.card{background:linear-gradient(145deg,#12333e 0%,#071a21 100%);border:1px solid #19c9d477;border-radius:23px;padding:16px;margin-bottom:14px;box-shadow:0 7px 18px #0009,inset 0 0 18px #00e5ff13}.card h3{font-size:19px;color:#f0fdff;margin-bottom:12px}.big{font-size:38px;color:#f5ffff;text-shadow:0 0 12px #00d9e755}.line{padding:8px 2px;border-bottom:1px solid #1d5962;color:#d8f2f5}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.grid button:not(.site),.card>button{min-height:82px;border:1px solid #267180;border-radius:17px;background:linear-gradient(155deg,#16404b,#09212a);color:#effcff;box-shadow:0 4px 0 #020a0d,0 0 10px #00d9e51c;white-space:pre-line;line-height:1.35;font-size:13px}.grid button.site{padding:5px 1px;gap:5px}.dot{width:54px;height:54px;font-size:22px;box-shadow:0 0 0 3px #16d9d044,0 5px 10px #000a,inset 0 2px 5px #fff4}.label{font-size:12px;color:#eafcff}.card>input,header input{background:#09232c;border:1px solid #286b77;border-radius:14px;color:#fff;padding:12px}nav button{font-size:21px;min-height:58px}nav button::after{color:#b9f5f5;font-size:10px}[data-do=home]{background:radial-gradient(circle at top,#0b8f9b,#09212a 75%);border:1px solid #1de5e5;box-shadow:0 0 18px #00e5ff55}button:active{filter:brightness(1.35);transform:translateY(2px)}header,nav{box-shadow:0 0 15px #00e5ff25}.dev{font-size:18px;font-weight:700}input::placeholder{color:#b9d6dc}@media(max-width:380px){.grid{gap:5px}.grid button:not(.site){font-size:11px;padding:3px}.label{font-size:11px}.dot{width:46px;height:46px}}`;
+  theme.textContent += `:root{--bg:#041116;--card:#0b252e;--ink:#effcff;--on:#11d7cb;color-scheme:dark}body{background:radial-gradient(ellipse at 50% -10%,#12606b 0%,#06171d 44%,#02080b 100%);color:#effcff}header,nav{background:linear-gradient(145deg,#102e38,#06151b);border:1px solid #1a6570;box-shadow:0 0 18px #00e5ff24}header{border-radius:0 0 22px 22px}nav{border-radius:22px 22px 0 0;padding:7px 4px}header button,header input,nav button{background:linear-gradient(145deg,#183c47,#091c23);border:1px solid #286574;border-radius:14px;color:#effcff}#page{padding:12px;background:transparent}.brand{font-size:34px;letter-spacing:-.5px;margin:8px 0 18px;text-shadow:0 0 16px #00e5ff}.brand small{font-size:14px;color:#c5e7ec;margin-top:4px}.card{background:linear-gradient(145deg,#12333e 0%,#071a21 100%);border:1px solid #19c9d477;border-radius:23px;padding:16px;margin-bottom:14px;box-shadow:0 7px 18px #0009,inset 0 0 18px #00e5ff13}.card h3{font-size:19px;color:#f0fdff;margin-bottom:12px}.big{font-size:38px;color:#f5ffff;text-shadow:0 0 12px #00d9e755}.line{padding:8px 2px;border-bottom:1px solid #1d5962;color:#d8f2f5}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.grid button:not(.site),.card>button{min-height:82px;border:1px solid #267180;border-radius:17px;background:linear-gradient(155deg,#16404b,#09212a);color:#effcff;box-shadow:0 4px 0 #020a0d,0 0 10px #00d9e51c;white-space:pre-line;line-height:1.35;font-size:13px}.grid button.site{padding:5px 1px;gap:5px}.dot{width:54px;height:54px;font-size:22px;box-shadow:0 0 0 3px #16d9d044,0 5px 10px #000a,inset 0 2px 5px #fff4}.label{font-size:12px;color:#eafcff}.card>input,header input{background:#09232c;border:1px solid #286b77;border-radius:14px;color:#fff;padding:12px}nav button{font-size:21px;min-height:58px}nav button::after{color:#b9f5f5;font-size:10px}[data-do=home]{background:radial-gradient(circle at top,#0b8f9b,#09212a 75%);border:1px solid #1de5e5;box-shadow:0 0 18px #00e5ff55}button:active{filter:brightness(1.35);transform:translateY(2px)}header,nav{box-shadow:0 0 15px #00e5ff25}.dev{font-size:18px;font-weight:700}input::placeholder{color:#b9d6dc}@media(max-width:380px){.grid{gap:5px}.grid button:not(.site){font-size:11px;padding:3px}.label{font-size:11px}.dot{width:46px;height:46px}}.card>button{width:100%;box-sizing:border-box}#searchbox{position:relative;flex:1;min-width:0;display:flex;direction:rtl}#searchbox #address{width:100%;box-sizing:border-box;padding-left:58px!important;padding-right:12px!important;text-align:start}#searchbox #engine{position:absolute;left:4px;right:auto!important;top:4px;bottom:4px;min-height:0;min-width:46px;z-index:2}`;
   shield();
 
   const aiBtn = $('ai');
