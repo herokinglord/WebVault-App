@@ -1,5 +1,11 @@
 // إضافات WebVault: أيقونات، توفير البيانات، سجل التصفح
 document.addEventListener('deviceready', () => {
+  // تهيئة آمنة للبيانات المخزنة (تمنع undefined عند أول تشغيل)
+  S.favs = S.favs || [];
+  S.folders = S.folders || [];
+  S.off = S.off || [];
+  S.total = S.total || 0;
+
   const css = document.createElement('style');
   css.textContent = 'nav{gap:3px;padding:4px}nav button{flex:1;min-width:0;padding:0;font-size:22px}#count{font-size:11px}header button{padding:0 9px}';
   document.head.append(css);
@@ -186,43 +192,67 @@ document.addEventListener('deviceready', () => {
     mark();
     const mb = n => (n / 1048576).toFixed(1) + ' MB';
     const icon = n => /\.(mp4|mkv|webm|ts)$/i.test(n) ? '🎬' : /\.(mp3|m4a|wav)$/i.test(n) ? '🎵' : /\.(jpe?g|png|gif|webp)$/i.test(n) ? '🖼' : /\.apk$/i.test(n) ? '📦' : '📄';
-    let before = '', all = [];
+
+    // تحديث تدريجي: لا يُعاد بناء القائمة كل ثانية إلا عند تغيّر الحالة
+    let all = [], lastSig = '', cards = new Map();
     const render = () => {
         const items = all.filter(kinds[kind]);
-        list.textContent = items.length ? '' : 'لا توجد تنزيلات.';
-        items.forEach(d => {
-          const card = make(list, 'div', '', 'card');
-          make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
-          const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
-          make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
-          if (d.status === 16) {
-            const why = d.reason === 404 ? 'الرابط غير موجود (404)' : d.reason === 403 ? 'الموقع رفض التنزيل (403)'
-              : d.reason === 1006 ? 'مفيش مساحة كافية' : d.reason === 1005 ? 'تحويلات كتير' : d.reason === 1004 ? 'انقطع الاتصال'
-              : 'كود الخطأ ' + d.reason;
-            make(card, 'div', 'السبب: ' + why);
-          }
-          if (d.status !== 8 && d.size > 0) {
-            const bar = make(card, 'progress');
-            bar.max = d.size; bar.value = d.done; bar.style.width = '100%';
-          }
-          const g = make(card, 'div', '', 'grid');
-          if (d.status === 8) tile(g, /\.apk$/i.test(d.name) ? '📲 تثبيت' : 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
-          if (d.status === 1 || d.status === 2) tile(g, '⏸ إيقاف', () => call('dlpause', d.id));
-          if (d.status === 4) tile(g, '▶ استئناف', () => call('dlresume', d.id));
-          if (d.status === 16) tile(g, 'إعادة', () => call('dlresume', d.id));
-          tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
-            if (confirm('حذف الملف؟')) call('dlremove', d.id);
+        if (!items.length) {
+          list.textContent = 'لا توجد تنزيلات.';
+          cards.clear(); lastSig = '';
+          return;
+        }
+        const sig = items.map(d => d.id + ':' + d.status + ':' + d.reason + ':' + (d.size > 0 ? '1' : '0')).join('|');
+        if (sig !== lastSig || cards.size !== items.length) {
+          list.textContent = '';
+          cards.clear();
+          lastSig = sig;
+          items.forEach(d => {
+            const card = make(list, 'div', '', 'card');
+            card.dataset.id = d.id;
+            cards.set(d.id, card);
+            make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
+            const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
+            make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
+            if (d.status === 16) {
+              const why = d.reason === 404 ? 'الرابط غير موجود (404)' : d.reason === 403 ? 'الموقع رفض التنزيل (403)'
+                : d.reason === 1006 ? 'مفيش مساحة كافية' : d.reason === 1005 ? 'تحويلات كتير' : d.reason === 1004 ? 'انقطع الاتصال'
+                : 'كود الخطأ ' + d.reason;
+              make(card, 'div', 'السبب: ' + why);
+            }
+            if (d.status !== 8 && d.size > 0) {
+              const bar = make(card, 'progress');
+              bar.max = d.size; bar.value = d.done; bar.style.width = '100%';
+            }
+            const g = make(card, 'div', '', 'grid');
+            if (d.status === 8) tile(g, /\.apk$/i.test(d.name) ? '📲 تثبيت' : 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
+            if (d.status === 1 || d.status === 2) tile(g, '⏸ إيقاف', () => call('dlpause', d.id));
+            if (d.status === 4) tile(g, '▶ استئناف', () => call('dlresume', d.id));
+            if (d.status === 16) tile(g, 'إعادة', () => call('dlresume', d.id));
+            tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
+              if (confirm('حذف الملف؟')) call('dlremove', d.id);
+            });
           });
-        });
+        } else {
+          items.forEach(d => {
+            const card = cards.get(d.id); if (!card) return;
+            const bar = card.querySelector('progress');
+            if (bar) {
+              if (bar.max !== d.size) bar.max = d.size;
+              if (bar.value !== d.done) bar.value = d.done;
+            }
+            const small = card.querySelector('small');
+            if (small) {
+              const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
+              small.textContent = state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : '');
+            }
+          });
+        }
     };
     const draw = async () => {
       if (!list.isConnected) return;
       all = (await call('downloads')).sort((a, b) => b.id - a.id);
-      const now = JSON.stringify(all);
-      if (now !== before && list.isConnected) {
-        before = now;
-        render();
-      }
+      if (list.isConnected) render();
       setTimeout(draw, 1000);
     };
     draw();
@@ -306,6 +336,11 @@ document.addEventListener('deviceready', () => {
     'Perplexity':'https://www.perplexity.ai/search?q=',
     'Yahoo':'https://search.yahoo.com/search?p='
   };
+  const engineShort = {
+    'DuckDuckGo':'DDG','Google':'Go','Bing':'Bi','Brave Search':'Br',
+    'Yandex':'Ya','Mojeek':'Mo','Kagi':'Ka','Startpage':'St',
+    'Perplexity':'Pe','Yahoo':'Yh'
+  };
   const engine = () => searchers[S.engine] ? S.engine : 'DuckDuckGo';
   open = input => {
     const v = input.trim();
@@ -342,7 +377,7 @@ document.addEventListener('deviceready', () => {
   };
   function sync() {
     select.value = engine();
-    letter.textContent = engine()[0] + '▾';
+    letter.textContent = (engineShort[engine()] || engine().slice(0, 2)) + '▾';
     // تحديث عدد قواعد الحجب في اللوحة بعد تحميلها
     document.querySelectorAll('.line').forEach(l => {
       if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('en-GB');
@@ -357,7 +392,7 @@ document.addEventListener('deviceready', () => {
   searchbox.id = 'searchbox';
   $('address').before(searchbox);
   searchbox.append($('address'), box);
-  $('address').placeholder = 'ابحث…';
+  $('address').placeholder = 'ابحث أو اكتب رابط…';
 
   // فحص المواقع
   function checkSite() {
@@ -510,7 +545,7 @@ document.addEventListener('deviceready', () => {
   .card h3{font-size:19px;color:#f0fdff;margin-bottom:12px}
   .big{font-size:38px;color:#f5ffff;text-shadow:0 0 12px #00d9e755}
   .line{padding:8px 2px;border-bottom:1px solid #1d5962;color:#d8f2f5}
-  .grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+  .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
   .grid button:not(.site),.card>button{min-height:82px;border:1px solid #267180;border-radius:17px;background:linear-gradient(155deg,#16404b,#09212a);color:#effcff;box-shadow:0 4px 0 #020a0d,0 0 10px #00d9e51c;white-space:pre-line;line-height:1.35;font-size:13px}
   .grid button.site{padding:5px 1px;gap:5px}.dot{width:54px;height:54px;font-size:22px;box-shadow:0 0 0 3px #16d9d044,0 5px 10px #000a,inset 0 2px 5px #fff4}
   .label{font-size:12px;color:#eafcff}.card>input,header input{background:#09232c;border:1px solid #286b77;border-radius:14px;color:#fff;padding:12px}
