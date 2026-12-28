@@ -6,6 +6,13 @@ document.addEventListener('deviceready', () => {
   document.head.append(css);
   const icons = {back:'→', forward:'←', reload:'⟳', home:'⌂', menu:'☰'};
   for (const k in icons) document.querySelector('[data-do="' + k + '"]').textContent = icons[k];
+
+  // ✅ حذف أزرار الرجوع والتالي والتحديث من شريط التنقل
+  ['back','forward','reload'].forEach(k => {
+    const b = document.querySelector('[data-do="' + k + '"]');
+    if (b) b.remove();
+  });
+
   if (S.noImg) call('images', true);
   call('obs', obsOn());
 
@@ -31,8 +38,7 @@ document.addEventListener('deviceready', () => {
   });
 
   function showHistory() {
-    panel();
-    row(['العودة', show]);
+    panel(); row(['العودة', show]);
     row(['مسح السجل', () => { hist = []; store(); showHistory(); }]);
     const card = make($('page'), 'div', '', 'card');
     const search = make(card, 'input'); search.placeholder = 'ابحث في السجل'; search.dir = 'auto';
@@ -144,6 +150,7 @@ document.addEventListener('deviceready', () => {
     fill();
   }
 
+  // ✅ الصفحة الرئيسية بدون بطاقتي «أدوات المتصفح» و«مزيد من المميزات»
   home = () => {
     const stats = make($('page'), 'div', '', 'card');
     make(stats, 'div', (S.total || 0).toLocaleString('en-GB'), 'big');
@@ -152,10 +159,6 @@ document.addEventListener('deviceready', () => {
       const line = make(stats, 'div', '', 'line'); make(line, 'span', name); make(line, 'span', value);
     });
     drawFavs();
-    const tools = make($('page'), 'div', '', 'card'); make(tools, 'h3', 'أدوات المتصفح');
-    const g = make(tools, 'div', '', 'grid');
-    tile(g, '⬇\nالتنزيلات', showDownloads); tile(g, '🛡\nفحص موقع', checkSite); tile(g, '🕘\nالسجل', showHistory);
-    tile(g, '🗂\nالتبويبات', () => actions.tabs()); tile(g, '⚙️ الإعدادات', () => actions.menu()); tile(g, 'ℹ️\nحول التطبيق', about);
   };
 
   $('fav').onclick = () => {
@@ -234,7 +237,7 @@ document.addEventListener('deviceready', () => {
   setBg();
 
   const theme = make(document.head, 'style');
-  theme.textContent = `:root{--bg:#06141a;--card:#0f252d;--ink:#eafcff;--on:#0fbf8f;color-scheme:dark}body{background:radial-gradient(circle at 80% 20%,#0d4b55,#030a0d 60%)}header,nav{background:#0a1d24;border:1px solid #1d5661;box-shadow:0 0 12px #00e5ff33}header{border-radius:0 0 18px 18px}nav{border-radius:18px 18px 0 0}header button,header input,nav button{background:linear-gradient(#173540,#0a1a20);box-shadow:inset 0 1px #ffffff22}.card{background:linear-gradient(145deg,#12303a,#08171d);border:1px solid #1fd6e655;border-radius:22px;box-shadow:0 6px 16px #0009,inset 0 0 18px #00e5ff14}.grid button{white-space:pre-line;line-height:1.7}.grid button:not(.site),.card>button{background:linear-gradient(#1a3b46,#0b1d24);border:1px solid #2b6672;border-radius:16px;box-shadow:0 4px 0 #04090c}.dot{box-shadow:0 0 0 4px #19e6d044,0 6px 12px #000a,inset 0 3px 6px #fff5,inset 0 -5px 8px #0007}button{transition:transform .1s,filter .1s}button:active{transform:translateY(3px) scale(.97);filter:brightness(1.5)}nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}nav button::after{font-size:10px;color:#8fdfe8}[data-do=back]::after{content:'رجوع'}[data-do=forward]::after{content:'التالي'}[data-do=reload]::after{content:'تحديث'}[data-do=home]::after{content:'الرئيسية'}[data-do=menu]::after{content:'القائمة'}.brand{text-align:center;margin-bottom:12px;font-size:30px;font-weight:700;text-shadow:0 0 14px #00e5ff}.brand .dev{font-size:22px;font-weight:900;margin-top:6px;color:#fff;text-shadow:0 1px 0 #19e6d0,0 2px 0 #0fb5b0,0 3px 0 #087a85,0 4px 0 #044653,0 6px 12px #00e5ff66}.brand small{display:block;font-size:13px;font-weight:400;text-shadow:none}`;
+  theme.textContent = `:root{--bg:#06141a;--card:#0f252d;--ink:#eafcff;--on:#0fbf8f;color-scheme:dark}body{background:radial-gradient(circle at 80% 20%,#0d4b55,#030a0d 60%)}header,nav{background:#0a1d24;border:1px solid #1d5661;box-shadow:0 0 12px #00e5ff33}header{border-radius:0 0 18px 18px}nav{border-radius:18px 18px 0 0}header button,header input,nav button{background:linear-gradient(#173540,#0a1a20);box-shadow:inset 0 1px #ffffff22}.card{background:linear-gradient(145deg,#12303a,#08171d);border:1px solid #1fd6e655;border-radius:22px;box-shadow:0 6px 16px #0009,inset 0 0 18px #00e5ff14}.grid button{white-space:pre-line;line-height:1.7}.grid button:not(.site),.card>button{background:linear-gradient(#1a3b46,#0b1d24);border:1px solid #2b6672;border-radius:16px;box-shadow:0 4px 0 #04090c}.dot{box-shadow:0 0 0 4px #19e6d044,0 6px 12px #000a,inset 0 3px 6px #fff5,inset 0 -5px 8px #0007}button{transition:transform .1s,filter .1s}button:active{transform:translateY(3px) scale(.97);filter:brightness(1.5)}nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}nav button::after{font-size:10px;color:#8fdfe8}[data-do=home]::after{content:'الرئيسية'}[data-do=menu]::after{content:'القائمة'}.brand{text-align:center;margin-bottom:12px;font-size:30px;font-weight:700;text-shadow:0 0 14px #00e5ff}.brand .dev{font-size:22px;font-weight:900;margin-top:6px;color:#fff;text-shadow:0 1px 0 #19e6d0,0 2px 0 #0fb5b0,0 3px 0 #087a85,0 4px 0 #044653,0 6px 12px #00e5ff66}.brand small{display:block;font-size:13px;font-weight:400;text-shadow:none}`;
   const dash = home;
   home = () => { const brand = make($('page'), 'div', '🛡 WebVault', 'brand'); brand.dir = 'ltr'; make(brand, 'small', 'تصفح آمن وخفيف').dir = 'rtl'; dash(); };
 
@@ -332,16 +335,16 @@ document.addEventListener('deviceready', () => {
     } catch (e) { alert('بيانات JSON غير صالحة'); }
   };
 
-  const homeMore = home;
-  home = () => {
-    homeMore(); const card = make($('page'), 'div', '', 'card'); make(card, 'h3', '✨ مزيد من المميزات'); const g = make(card, 'div', '', 'grid');
-    tile(g, '⚡\nوضع السرعة', speed); tile(g, '🔒\nالخصوصية', privacy); tile(g, '🌐\nترجمة الصفحة', translate);
-    tile(g, '🤖\nتلخيص AI', summarize); tile(g, '🧹\nتنظيف البيانات', clean); tile(g, '🔍\nمحرك البحث', chooseEngine);
-  };
+  // ✅ لم نعد نضيف بطاقة «مزيد من المميزات» — فقط نُبقي الدوال متاحة عبر القائمة
   const menuMore = actions.menu;
   actions.menu = () => {
-    menuMore(); row(['🌐 ترجمة الصفحة', translate]); row(['🤖 تلخيص الصفحة بالذكاء الاصطناعي', summarize]);
-    row(['🔒 مركز الخصوصية', privacy]); row(['📤 تصدير البيانات', exportData]); row(['📥 استيراد البيانات', importData]);
+    menuMore();
+    row(['⚡ وضع السرعة', speed]);
+    row(['🌐 ترجمة الصفحة', translate]);
+    row(['🤖 تلخيص الصفحة بالذكاء الاصطناعي', summarize]);
+    row(['🔒 مركز الخصوصية', privacy]);
+    row(['📤 تصدير البيانات', exportData]);
+    row(['📥 استيراد البيانات', importData]);
   };
 
   const dlButton = document.createElement('button'); dlButton.hidden = true; dlButton.style.cssText = 'padding:0 8px;font-weight:700'; $('ai').before(dlButton);
