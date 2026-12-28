@@ -650,14 +650,63 @@ public class Engine extends CordovaPlugin {
       cordova.getActivity().runOnUiThread(() -> {
         choosing = false;
         if (cordova.getActivity().isFinishing() || tabs.get(current) != t || !visible) return;
-        new android.app.AlertDialog.Builder(cordova.getActivity())
-          .setTitle(title == null || title.isEmpty() ? "تحميل الفيديو" : title)
-          .setItems(names.toArray(new String[0]), (dialog, i) -> {
-            download(found.get(i), agent, null, "video/mp4", page);
-            android.widget.Toast.makeText(cordova.getActivity(), "بدأ التنزيل", android.widget.Toast.LENGTH_SHORT).show();
-          })
-          .setNegativeButton("إلغاء", null)
-          .show();
+        // واجهة اختيار الجودة بنفس هوية WebVault: خلفية داكنة وبطاقات تركواز وزر تنزيل أخضر
+        final float density = cordova.getActivity().getResources().getDisplayMetrics().density;
+        final int pad = (int) (16 * density);
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(cordova.getActivity());
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+        panel.setPadding(pad, pad, pad, pad);
+        panel.setBackgroundColor(0xFF0B2028);
+        android.widget.TextView heading = new android.widget.TextView(cordova.getActivity());
+        heading.setText("تم العثور على فيديو  ▣\n" + (title == null || title.isEmpty() ? "الفيديو المكتشف" : title));
+        heading.setTextColor(0xFFEAFBFF); heading.setTextSize(19); heading.setGravity(android.view.Gravity.CENTER);
+        heading.setPadding(0, 0, 0, pad);
+        panel.addView(heading);
+        android.widget.TextView hint = new android.widget.TextView(cordova.getActivity());
+        hint.setText("اختر الجودة المناسبة للتحميل"); hint.setTextColor(0xFFB8D0D7); hint.setTextSize(13);
+        hint.setPadding(0, 0, 0, (int)(8 * density)); panel.addView(hint);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(cordova.getActivity());
+        android.widget.LinearLayout choices = new android.widget.LinearLayout(cordova.getActivity());
+        choices.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final int[] selected = {0};
+        final java.util.ArrayList<android.widget.TextView> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < names.size(); i++) {
+          final int index = i;
+          android.widget.TextView item = new android.widget.TextView(cordova.getActivity());
+          item.setText(names.get(i) + "\nمتاح حسب المصدر");
+          item.setTextColor(0xFFF4FCFF); item.setTextSize(16); item.setGravity(android.view.Gravity.CENTER_VERTICAL);
+          item.setPadding(pad, (int)(12*density), pad, (int)(12*density));
+          android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+          bg.setColor(i == 0 ? 0xFF123F49 : 0xFF09252D); bg.setCornerRadius(18*density);
+          bg.setStroke((int)(1*density), i == 0 ? 0xFF19D6D0 : 0xFF164B55); item.setBackground(bg);
+          android.widget.LinearLayout.LayoutParams itemLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+          itemLp.bottomMargin = (int)(7*density); choices.addView(item, itemLp); rows.add(item);
+          item.setOnClickListener(v -> {
+            selected[0] = index;
+            for (int j = 0; j < rows.size(); j++) {
+              android.graphics.drawable.GradientDrawable b = new android.graphics.drawable.GradientDrawable();
+              b.setColor(j == index ? 0xFF123F49 : 0xFF09252D); b.setCornerRadius(18*density);
+              b.setStroke((int)(1*density), j == index ? 0xFF19D6D0 : 0xFF164B55); rows.get(j).setBackground(b);
+            }
+          });
+        }
+        scroll.addView(choices); panel.addView(scroll, new android.widget.LinearLayout.LayoutParams(-1, (int)(300*density)));
+        android.widget.TextView downloadButton = new android.widget.TextView(cordova.getActivity());
+        downloadButton.setText("⬇  تحميل الفيديو"); downloadButton.setTextColor(0xFFFFFFFF); downloadButton.setTextSize(17);
+        downloadButton.setGravity(android.view.Gravity.CENTER); downloadButton.setPadding(pad, (int)(12*density), pad, (int)(12*density));
+        android.graphics.drawable.GradientDrawable green = new android.graphics.drawable.GradientDrawable();
+        green.setColor(0xFF008C3A); green.setCornerRadius(30*density); downloadButton.setBackground(green);
+        android.widget.LinearLayout.LayoutParams buttonLp = new android.widget.LinearLayout.LayoutParams(-1, -2);
+        buttonLp.topMargin = (int)(10*density); panel.addView(downloadButton, buttonLp);
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(cordova.getActivity())
+          .setView(panel).setNegativeButton("إلغاء", null).create();
+        downloadButton.setOnClickListener(v -> {
+          int choice = selected[0];
+          download(found.get(choice), agent, null, "video/mp4", page);
+          android.widget.Toast.makeText(cordova.getActivity(), "بدأ التنزيل", android.widget.Toast.LENGTH_SHORT).show();
+          dialog.dismiss();
+        });
+        dialog.show();
       });
     });
   }
