@@ -1,82 +1,91 @@
-// إضافات WebVault: أيقونات، توفير البيانات، سجل التصفح
 document.addEventListener('deviceready', () => {
-  // تهيئة آمنة للبيانات المخزنة (تمنع undefined عند أول تشغيل)
-  S.favs = S.favs || [];
-  S.folders = S.folders || [];
-  S.off = S.off || [];
-  S.total = S.total || 0;
-
+  S.favs = S.favs || []; S.folders = S.folders || []; S.off = S.off || []; S.total = S.total || 0;
+  const obsOn = () => S.obs !== false;
   const css = document.createElement('style');
   css.textContent = 'nav{gap:3px;padding:4px}nav button{flex:1;min-width:0;padding:0;font-size:22px}#count{font-size:11px}header button{padding:0 9px}';
   document.head.append(css);
   const icons = {back:'→', forward:'←', reload:'⟳', home:'⌂', menu:'☰'};
   for (const k in icons) document.querySelector('[data-do="' + k + '"]').textContent = icons[k];
-
   if (S.noImg) call('images', true);
+  call('obs', obsOn());
+
+  const tickTasks = []; let tickCount = 0;
+  const every = (s, fn) => tickTasks.push({s, fn});
+  setInterval(() => {
+    if (document.hidden) return;
+    tickCount++;
+    for (const t of tickTasks) if (tickCount % t.s === 0) {
+      try { const r = t.fn(); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+    }
+  }, 1000);
 
   let hist = [];
   try { hist = JSON.parse(localStorage.wvHist || '[]'); } catch (e) {}
   const store = () => localStorage.wvHist = JSON.stringify(hist);
-  setInterval(() => {
+  every(2, () => {
+    if (S.private) return;
     const u = tab().url;
     if (!u || (hist[0] && hist[0].url === u)) return;
     hist = [{url:u, time:Date.now()}, ...hist.filter(x => x.url !== u)].slice(0, 100);
     store();
-  }, 2000);
+  });
 
   function showHistory() {
     panel();
     row(['العودة', show]);
     row(['مسح السجل', () => { hist = []; store(); showHistory(); }]);
-    hist.forEach(x => {
-      let name = x.url;
-      try { name = decodeURIComponent(x.url.replace(/^https?:\/\//, '')); } catch (e) {}
-      row([name, () => open(x.url)]);
-    });
+    const card = make($('page'), 'div', '', 'card');
+    const search = make(card, 'input'); search.placeholder = 'ابحث في السجل'; search.dir = 'auto';
+    const list = make(card, 'div');
+    const render = () => {
+      list.textContent = '';
+      const q = search.value.trim().toLowerCase();
+      const items = hist.map((x, i) => ({x, i})).filter(({x}) => !q || x.url.toLowerCase().includes(q));
+      if (!items.length) { make(list, 'div', 'لا توجد نتائج'); return; }
+      items.forEach(({x, i}) => {
+        const rowDiv = make(list, 'div'); rowDiv.style.cssText = 'display:flex;gap:6px;margin-bottom:6px';
+        const b = make(rowDiv, 'button', '');
+        b.style.cssText = 'flex:1;text-align:start;direction:auto;min-height:48px;border-radius:14px;border:1px solid #286574;background:linear-gradient(#173540,#0a1a20);color:#effcff;padding:8px 10px;overflow-wrap:anywhere';
+        let name = x.url; try { name = decodeURIComponent(x.url.replace(/^https?:\/\//, '')); } catch (e) {}
+        b.textContent = name; b.onclick = () => open(x.url);
+        const d = make(rowDiv, 'button', '✕');
+        d.style.cssText = 'width:46px;min-height:48px;border-radius:14px;border:1px solid #5a2a2a;background:linear-gradient(#3a1a1a,#1a0a0a);color:#ffb4b4';
+        d.onclick = () => { hist.splice(i, 1); store(); render(); };
+      });
+    };
+    search.oninput = render; render();
   }
 
-  const menu = actions.menu;
+  const menu0 = actions.menu;
   actions.menu = () => {
-    menu();
+    menu0();
     row(['⬇ التنزيلات', showDownloads]);
     row(['سجل التصفح', showHistory]);
     row([S.noImg ? 'تشغيل الصور' : 'توفير البيانات (إيقاف الصور)', async () => {
-      S.noImg = !S.noImg; save();
-      await call('images', S.noImg);
-      show();
-      if (tab().url) call('reload');
+      S.noImg = !S.noImg; save(); await call('images', S.noImg); show(); if (tab().url) call('reload');
     }]);
   };
 
-  // لوحة التحكم الرئيسية
   css.textContent += '.card{background:var(--card);border-radius:16px;padding:14px;margin-bottom:12px}.card h3{margin:0 0 10px}.big{font-size:40px;font-weight:700}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.grid button{background:var(--bg);min-width:0;min-height:72px;overflow:hidden}.line{display:flex;justify-content:space-between;padding:6px 0}';
-
   const seen = {};
-  setInterval(() => {
-    const t = tab(), n = t.blocked || 0, old = seen[t.id] || 0;
-    seen[t.id] = n;
-    const add = n >= old ? n - old : n;
-    if (!add) return;
+  every(1, () => {
+    const t = tab(), n = t.blocked || 0, old = seen[t.id] || 0; seen[t.id] = n;
+    const add = n >= old ? n - old : n; if (!add) return;
     S.total = (S.total || 0) + add; save();
-  }, 1000);
+  });
 
-  const make = (parent, type, text, cls) => {
-    const el = document.createElement(type);
-    el.textContent = text || '';
-    if (cls) el.className = cls;
-    parent.append(el);
-    return el;
-  };
-  const tile = (grid, text, fn) => make(grid, 'button', text).onclick = fn;
+  const make = (p, tag, text, cls) => { const e = document.createElement(tag); e.textContent = text || ''; if (cls) e.className = cls; p.append(e); return e; };
+  const tile = (g, text, fn) => make(g, 'button', text).onclick = fn;
   let folder = '';
-  css.textContent += '.grid button.site{background:none;padding:4px 0;display:flex;flex-direction:column;align-items:center;gap:6px}.dot{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:700}.label{font-size:14px;line-height:1.3;width:100%;overflow-wrap:anywhere}header input,.card>input{width:100%}.card>input,.card>.grid{margin-bottom:8px}';
-
-  // لون ثابت لكل موقع حسب اسمه
+  css.textContent += '.grid button.site{background:none;padding:4px 0;display:flex;flex-direction:column;align-items:center;gap:6px}.dot{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:700;overflow:hidden}.label{font-size:14px;line-height:1.3;width:100%;overflow-wrap:anywhere}header input,.card>input{width:100%}.card>input,.card>.grid{margin-bottom:8px}';
   const color = name => 'hsl(' + [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0) + ' 55% 38%)';
+  const normUrl = u => { try { const x = new URL(u); return x.host.toLowerCase() + x.pathname.replace(/\/+$/, '') + x.search; } catch (e) { return u.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''); } };
 
   function editSite(f) {
     panel();
-    $('page').append(f.name);
+    const card = make($('page'), 'div', '', 'card');
+    make(card, 'h3', f.name).dir = 'auto';
+    make(card, 'div', f.url).dir = 'ltr';
     row(['تغيير الاسم', () => { const n = prompt('الاسم', f.name); if (n) f.name = n; save(); show(); }]);
     (S.folders || []).filter(x => x !== f.folder).forEach(x => row(['نقل إلى: ' + x, () => { f.folder = x; save(); show(); }]));
     if (f.folder) row(['إخراج من المجلد', () => { f.folder = ''; save(); show(); }]);
@@ -87,11 +96,8 @@ document.addEventListener('deviceready', () => {
   function drawFavs() {
     const card = make($('page'), 'div', '', 'card');
     make(card, 'h3', folder ? '📁 ' + folder : 'مواقعك المفضلة');
-    const search = make(card, 'input');
-    search.placeholder = 'ابحث في المفضلة'; search.dir = 'auto';
-    const grid = make(card, 'div', '', 'grid');
-    let editing = false;
-
+    const search = make(card, 'input'); search.placeholder = 'ابحث في المفضلة'; search.dir = 'auto';
+    const grid = make(card, 'div', '', 'grid'); let editing = false;
     const fill = () => {
       grid.textContent = '';
       const q = search.value.trim().toLowerCase();
@@ -104,15 +110,26 @@ document.addEventListener('deviceready', () => {
       }));
       S.favs.filter(f => q ? (f.name + f.url).toLowerCase().includes(q) : (f.folder || '') === folder).forEach(f => {
         const b = make(grid, 'button', '', 'site');
-        make(b, 'span', editing ? '✎' : [...f.name][0].toUpperCase(), 'dot').style.background = color(f.name);
+        const dot = make(b, 'span', '', 'dot'); dot.style.background = color(f.name);
+        const letter = editing ? '✎' : [...f.name][0].toUpperCase();
+        if (editing) dot.textContent = letter;
+        else {
+          let origin = ''; try { origin = new URL(f.url).origin; } catch (e) {}
+          if (origin) {
+            const img = new Image();
+            img.onload = () => { dot.textContent = ''; img.style.cssText = 'width:100%;height:100%;object-fit:cover'; dot.append(img); };
+            img.onerror = () => { dot.textContent = letter; };
+            img.src = origin + '/favicon.ico';
+          } else dot.textContent = letter;
+        }
         make(b, 'span', f.name, 'label').dir = 'auto';
         b.onclick = () => editing ? editSite(f) : open(f.url);
       });
       if (q) return;
       tile(grid, '+ موقع', () => {
-        let u = (prompt('رابط الموقع') || '').trim();
-        if (!u) return;
+        let u = (prompt('رابط الموقع') || '').trim(); if (!u) return;
         if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+        if (S.favs.some(f => normUrl(f.url) === normUrl(u))) return alert('الموقع محفوظ بالفعل');
         const name = (prompt('اكتب اسم للموقع') || '').trim();
         if (name) { S.favs.push({name: name, url: u, folder: folder}); save(); show(); }
       });
@@ -131,293 +148,138 @@ document.addEventListener('deviceready', () => {
     const stats = make($('page'), 'div', '', 'card');
     make(stats, 'div', (S.total || 0).toLocaleString('en-GB'), 'big');
     make(stats, 'div', 'إعلان وأداة تتبع محجوبة');
-    [['الحماية', S.on ? 'مفعلة ✓' : 'متوقفة'],
-     ['قواعد الحجب', rules.toLocaleString('en-GB')],
-     ['آخر تحديث', S.updated ? new Date(S.updated).toLocaleDateString('en-GB') : 'لم يتم']
-    ].forEach(([name, value]) => {
-      const line = make(stats, 'div', '', 'line');
-      make(line, 'span', name); make(line, 'span', value);
+    [['الحماية', S.on ? 'مفعلة ✓' : 'متوقفة'], ['قواعد الحجب', rules.toLocaleString('en-GB')], ['آخر تحديث', S.updated ? new Date(S.updated).toLocaleDateString('en-GB') : 'لم يتم']].forEach(([name, value]) => {
+      const line = make(stats, 'div', '', 'line'); make(line, 'span', name); make(line, 'span', value);
     });
-
     drawFavs();
-
-    const tools = make($('page'), 'div', '', 'card');
-    make(tools, 'h3', 'أدوات المتصفح');
+    const tools = make($('page'), 'div', '', 'card'); make(tools, 'h3', 'أدوات المتصفح');
     const g = make(tools, 'div', '', 'grid');
-    tile(g, '⬇\nالتنزيلات', showDownloads);
-    tile(g, '🛡\nفحص موقع', checkSite);
-    tile(g, '🕘\nالسجل', showHistory);
-    tile(g, '🗂\nالتبويبات', () => actions.tabs());
-    tile(g, '⚙️ الإعدادات', () => actions.menu());
-    tile(g, 'ℹ️\nحول التطبيق', about);
+    tile(g, '⬇\nالتنزيلات', showDownloads); tile(g, '🛡\nفحص موقع', checkSite); tile(g, '🕘\nالسجل', showHistory);
+    tile(g, '🗂\nالتبويبات', () => actions.tabs()); tile(g, '⚙️ الإعدادات', () => actions.menu()); tile(g, 'ℹ️\nحول التطبيق', about);
   };
-  // زر ★: خانة الاسم فاضية لكتابة أي اسم
+
   $('fav').onclick = () => {
-    const u = tab().url;
-    if (!u) return alert('افتح صفحة الأول');
-    if (S.favs.some(f => f.url === u)) return alert('الصفحة محفوظة قبل كده');
+    const u = tab().url; if (!u) return alert('افتح صفحة الأول');
+    if (S.favs.some(f => normUrl(f.url) === normUrl(u))) return alert('الصفحة محفوظة قبل كده');
     const name = prompt('اكتب اسم للصفحة (سيبه فاضي لاستخدام اسم الموقع)');
     if (name === null) return;
-    S.favs.push({name: name.trim() || host(u), url: u});
-    save(); alert('تم الحفظ');
+    S.favs.push({name: name.trim() || host(u), url: u}); save(); alert('تم الحفظ');
   };
-  if (!tab().url) show();
 
-  // مدير التنزيلات
   function showDownloads() {
-    panel();
-    row(['العودة', show]);
-    row(['+ تنزيل من رابط', () => {
-      const u = (prompt('رابط الملف') || '').trim();
-      if (/^https?:\/\//i.test(u)) call('dlstart', u);
-    }]);
-    const filters = make($('page'), 'div', '', 'grid');
-    filters.style.marginBottom = '12px';
+    panel(); row(['العودة', show]);
+    row(['+ تنزيل من رابط', () => { const u = (prompt('رابط الملف') || '').trim(); if (/^(https?:|data:|blob:)/i.test(u)) call('dlstart', u); }]);
+    const filters = make($('page'), 'div', '', 'grid'); filters.style.marginBottom = '12px';
     const list = make($('page'), 'div');
     const isVideo = n => /\.(mp4|mkv|webm|m4v|mov|ts)$/i.test(n), isAudio = n => /\.(mp3|m4a|wav|ogg|aac)$/i.test(n);
-    const kinds = {
-      'الكل': () => true,
-      'الفيديوهات': d => isVideo(d.name),
-      'الصوتيات': d => isAudio(d.name),
-      'الملفات': d => !isVideo(d.name) && !isAudio(d.name),
-      'قيد التحميل': d => d.status !== 8 && d.status !== 16,
-      'المكتملة': d => d.status === 8
-    };
+    const kinds = { 'الكل': () => true, 'الفيديوهات': d => isVideo(d.name), 'الصوتيات': d => isAudio(d.name), 'الملفات': d => !isVideo(d.name) && !isAudio(d.name), 'قيد التحميل': d => d.status !== 8 && d.status !== 16, 'المكتملة': d => d.status === 8 };
     let kind = 'الكل';
-    Object.keys(kinds).forEach(name => {
-      const b = make(filters, 'button', name);
-      b.onclick = () => { kind = name; mark(); render(); };
-    });
+    Object.keys(kinds).forEach(name => { const b = make(filters, 'button', name); b.onclick = () => { kind = name; mark(); render(); }; });
     const mark = () => [...filters.children].forEach(b => b.textContent = (b.textContent.replace('✓ ', '') === kind ? '✓ ' : '') + b.textContent.replace('✓ ', ''));
     mark();
     const mb = n => (n / 1048576).toFixed(1) + ' MB';
     const icon = n => /\.(mp4|mkv|webm|ts)$/i.test(n) ? '🎬' : /\.(mp3|m4a|wav)$/i.test(n) ? '🎵' : /\.(jpe?g|png|gif|webp)$/i.test(n) ? '🖼' : /\.apk$/i.test(n) ? '📦' : '📄';
-
-    // تحديث تدريجي: لا يُعاد بناء القائمة كل ثانية إلا عند تغيّر الحالة
     let all = [], lastSig = '', cards = new Map();
     const render = () => {
-        const items = all.filter(kinds[kind]);
-        if (!items.length) {
-          list.textContent = 'لا توجد تنزيلات.';
-          cards.clear(); lastSig = '';
-          return;
-        }
-        const sig = items.map(d => d.id + ':' + d.status + ':' + d.reason + ':' + (d.size > 0 ? '1' : '0')).join('|');
-        if (sig !== lastSig || cards.size !== items.length) {
-          list.textContent = '';
-          cards.clear();
-          lastSig = sig;
-          items.forEach(d => {
-            const card = make(list, 'div', '', 'card');
-            card.dataset.id = d.id;
-            cards.set(d.id, card);
-            make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
-            const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
-            make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
-            if (d.status === 16) {
-              const why = d.reason === 404 ? 'الرابط غير موجود (404)' : d.reason === 403 ? 'الموقع رفض التنزيل (403)'
-                : d.reason === 1006 ? 'مفيش مساحة كافية' : d.reason === 1005 ? 'تحويلات كتير' : d.reason === 1004 ? 'انقطع الاتصال'
-                : 'كود الخطأ ' + d.reason;
-              make(card, 'div', 'السبب: ' + why);
-            }
-            if (d.status !== 8 && d.size > 0) {
-              const bar = make(card, 'progress');
-              bar.max = d.size; bar.value = d.done; bar.style.width = '100%';
-            }
-            const g = make(card, 'div', '', 'grid');
-            if (d.status === 8) tile(g, /\.apk$/i.test(d.name) ? '📲 تثبيت' : 'فتح', () => call('dlopen', d.id).catch(() => alert('لا يمكن فتح الملف من هنا، افتحه من «ملفاتي»')));
-            if (d.status === 1 || d.status === 2) tile(g, '⏸ إيقاف', () => call('dlpause', d.id));
-            if (d.status === 4) tile(g, '▶ استئناف', () => call('dlresume', d.id));
-            if (d.status === 16) tile(g, 'إعادة', () => call('dlresume', d.id));
-            tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => {
-              if (confirm('حذف الملف؟')) call('dlremove', d.id);
-            });
-          });
-        } else {
-          items.forEach(d => {
-            const card = cards.get(d.id); if (!card) return;
-            const bar = card.querySelector('progress');
-            if (bar) {
-              if (bar.max !== d.size) bar.max = d.size;
-              if (bar.value !== d.done) bar.value = d.done;
-            }
-            const small = card.querySelector('small');
-            if (small) {
-              const state = {1:'في الانتظار', 2:'جاري التنزيل', 4:'متوقف مؤقتاً', 8:'اكتمل ✓', 16:'فشل ✗'}[d.status] || '';
-              small.textContent = state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : '');
-            }
-          });
-        }
+      const items = all.filter(kinds[kind]);
+      if (!items.length) { list.textContent = 'لا توجد تنزيلات.'; cards.clear(); lastSig = ''; return; }
+      const sig = items.map(d => d.id + ':' + d.status + ':' + d.reason + ':' + (d.size > 0 ? '1' : '0')).join('|');
+      if (sig !== lastSig || cards.size !== items.length) {
+        list.textContent = ''; cards.clear(); lastSig = sig;
+        items.forEach(d => {
+          const card = make(list, 'div', '', 'card'); card.dataset.id = d.id; cards.set(d.id, card);
+          make(card, 'div', icon(d.name) + ' ' + d.name).style.wordBreak = 'break-all';
+          const state = {1:'في الانتظار',2:'جاري التنزيل',4:'متوقف مؤقتاً',8:'اكتمل ✓',16:'فشل ✗'}[d.status] || '';
+          make(card, 'small', state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''));
+          if (d.status === 16) {
+            const why = d.reason === 404 ? 'الرابط غير موجود (404)' : d.reason === 403 ? 'الموقع رفض التنزيل (403)' : d.reason === 1006 ? 'مفيش مساحة كافية' : d.reason === 1005 ? 'تحويلات كتير' : d.reason === 1004 ? 'انقطع الاتصال' : 'كود الخطأ ' + d.reason;
+            make(card, 'div', 'السبب: ' + why);
+          }
+          if (d.status !== 8 && d.size > 0) { const bar = make(card, 'progress'); bar.max = d.size; bar.value = d.done; bar.style.width = '100%'; }
+          const g = make(card, 'div', '', 'grid');
+          if (d.status === 8) tile(g, /\.apk$/i.test(d.name) ? '📲 تثبيت' : 'فتح', () => call('dlopen', d.id).catch(() => alert('افتحه من «ملفاتي»')));
+          if (d.status === 1 || d.status === 2) tile(g, '⏸ إيقاف', () => call('dlpause', d.id));
+          if (d.status === 4) tile(g, '▶ استئناف', () => call('dlresume', d.id));
+          if (d.status === 16) tile(g, 'إعادة', () => call('dlresume', d.id));
+          tile(g, d.status === 8 || d.status === 16 ? 'حذف' : 'إلغاء', () => { if (confirm('حذف الملف؟')) call('dlremove', d.id); });
+        });
+      } else {
+        items.forEach(d => {
+          const card = cards.get(d.id); if (!card) return;
+          const bar = card.querySelector('progress'); if (bar) { if (bar.max !== d.size) bar.max = d.size; if (bar.value !== d.done) bar.value = d.done; }
+          const small = card.querySelector('small');
+          if (small) { const state = {1:'في الانتظار',2:'جاري التنزيل',4:'متوقف مؤقتاً',8:'اكتمل ✓',16:'فشل ✗'}[d.status] || ''; small.textContent = state + ' — ' + mb(d.done) + (d.size > 0 ? ' من ' + mb(d.size) : ''); }
+        });
+      }
     };
-    const draw = async () => {
-      if (!list.isConnected) return;
-      all = (await call('downloads')).sort((a, b) => b.id - a.id);
-      if (list.isConnected) render();
-      setTimeout(draw, 1000);
-    };
+    const draw = async () => { if (!list.isConnected) return; if (!document.hidden) { all = (await call('downloads')).sort((a, b) => b.id - a.id); render(); } setTimeout(draw, 1000); };
     draw();
   }
 
-  // خلفية من صور الموبايل
-  const setBg = () => {
-    let img = null;
-    try { img = localStorage.wvBg; } catch (e) {}
-    $('page').style.background = img ? 'linear-gradient(#0007,#0007), url(' + img + ') center/cover' : '';
-  };
-  const picker = document.createElement('input');
-  picker.type = 'file'; picker.accept = 'image/*'; picker.hidden = true;
-  document.body.append(picker);
+  const setBg = () => { let img = null; try { img = localStorage.wvBg; } catch (e) {} $('page').style.background = img ? 'linear-gradient(#0007,#0007), url(' + img + ') center/cover' : ''; };
+  const picker = document.createElement('input'); picker.type = 'file'; picker.accept = 'image/*'; picker.hidden = true; document.body.append(picker);
   picker.onchange = () => {
-    const file = picker.files[0];
-    if (!file) return;
+    const file = picker.files[0]; if (!file) return;
     const photo = new Image();
     photo.onload = () => {
-      const k = Math.min(1, 1280 / Math.max(photo.width, photo.height));
-      const c = document.createElement('canvas');
-      c.width = photo.width * k; c.height = photo.height * k;
-      c.getContext('2d').drawImage(photo, 0, 0, c.width, c.height);
-      try { localStorage.wvBg = c.toDataURL('image/jpeg', 0.8); setBg(); show(); }
-      catch (e) { alert('الصورة كبيرة، اختار صورة تانية'); }
+      const k = Math.min(1, 1280 / Math.max(photo.width, photo.height)); const c = document.createElement('canvas');
+      c.width = photo.width * k; c.height = photo.height * k; c.getContext('2d').drawImage(photo, 0, 0, c.width, c.height);
+      try { localStorage.wvBg = c.toDataURL('image/jpeg', 0.8); setBg(); show(); } catch (e) { alert('الصورة كبيرة'); }
       URL.revokeObjectURL(photo.src);
     };
-    photo.src = URL.createObjectURL(file);
-    picker.value = '';
+    photo.src = URL.createObjectURL(file); picker.value = '';
   };
-  const menuBeforeBg = actions.menu;
-  actions.menu = () => {
-    menuBeforeBg();
-    row(['🖼 اختيار خلفية', () => picker.click()]);
-    row(['إزالة الخلفية', () => { localStorage.removeItem('wvBg'); setBg(); show(); }]);
-  };
+  const menuBg = actions.menu;
+  actions.menu = () => { menuBg(); row(['🖼 اختيار خلفية', () => picker.click()]); row(['إزالة الخلفية', () => { localStorage.removeItem('wvBg'); setBg(); show(); }]); };
   setBg();
 
-  // المظهر الجديد: تركواز مجسم
   const theme = make(document.head, 'style');
-  theme.textContent = `
-  :root{--bg:#06141a;--card:#0f252d;--ink:#eafcff;--on:#0fbf8f;color-scheme:dark}
-  body{background:radial-gradient(circle at 80% 20%,#0d4b55,#030a0d 60%)}
-  header,nav{background:#0a1d24;border:1px solid #1d5661;box-shadow:0 0 12px #00e5ff33}
-  header{border-radius:0 0 18px 18px}
-  nav{border-radius:18px 18px 0 0}
-  header button,header input,nav button{background:linear-gradient(#173540,#0a1a20);box-shadow:inset 0 1px #ffffff22}
-  .card{background:linear-gradient(145deg,#12303a,#08171d);border:1px solid #1fd6e655;border-radius:22px;box-shadow:0 6px 16px #0009,inset 0 0 18px #00e5ff14}
-  .grid button{white-space:pre-line;line-height:1.7}
-  .grid button:not(.site),.card>button{background:linear-gradient(#1a3b46,#0b1d24);border:1px solid #2b6672;border-radius:16px;box-shadow:0 4px 0 #04090c}
-  .dot{box-shadow:0 0 0 4px #19e6d044,0 6px 12px #000a,inset 0 3px 6px #fff5,inset 0 -5px 8px #0007}
-  button{transition:transform .1s,filter .1s}
-  button:active{transform:translateY(3px) scale(.97);filter:brightness(1.5)}
-  nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}
-  nav button::after{font-size:10px;color:#8fdfe8}
-  [data-do=back]::after{content:'رجوع'}[data-do=forward]::after{content:'التالي'}
-  [data-do=reload]::after{content:'تحديث'}[data-do=home]::after{content:'الرئيسية'}
-  [data-do=menu]::after{content:'القائمة'}
-  .brand{text-align:center;margin-bottom:12px;font-size:30px;font-weight:700;text-shadow:0 0 14px #00e5ff}
-  .brand .dev{font-size:22px;font-weight:900;margin-top:6px;color:#fff;text-shadow:0 1px 0 #19e6d0,0 2px 0 #0fb5b0,0 3px 0 #087a85,0 4px 0 #044653,0 6px 12px #00e5ff66}
-  .brand small{display:block;font-size:13px;font-weight:400;text-shadow:none}`;
+  theme.textContent = `:root{--bg:#06141a;--card:#0f252d;--ink:#eafcff;--on:#0fbf8f;color-scheme:dark}body{background:radial-gradient(circle at 80% 20%,#0d4b55,#030a0d 60%)}header,nav{background:#0a1d24;border:1px solid #1d5661;box-shadow:0 0 12px #00e5ff33}header{border-radius:0 0 18px 18px}nav{border-radius:18px 18px 0 0}header button,header input,nav button{background:linear-gradient(#173540,#0a1a20);box-shadow:inset 0 1px #ffffff22}.card{background:linear-gradient(145deg,#12303a,#08171d);border:1px solid #1fd6e655;border-radius:22px;box-shadow:0 6px 16px #0009,inset 0 0 18px #00e5ff14}.grid button{white-space:pre-line;line-height:1.7}.grid button:not(.site),.card>button{background:linear-gradient(#1a3b46,#0b1d24);border:1px solid #2b6672;border-radius:16px;box-shadow:0 4px 0 #04090c}.dot{box-shadow:0 0 0 4px #19e6d044,0 6px 12px #000a,inset 0 3px 6px #fff5,inset 0 -5px 8px #0007}button{transition:transform .1s,filter .1s}button:active{transform:translateY(3px) scale(.97);filter:brightness(1.5)}nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1}nav button::after{font-size:10px;color:#8fdfe8}[data-do=back]::after{content:'رجوع'}[data-do=forward]::after{content:'التالي'}[data-do=reload]::after{content:'تحديث'}[data-do=home]::after{content:'الرئيسية'}[data-do=menu]::after{content:'القائمة'}.brand{text-align:center;margin-bottom:12px;font-size:30px;font-weight:700;text-shadow:0 0 14px #00e5ff}.brand .dev{font-size:22px;font-weight:900;margin-top:6px;color:#fff;text-shadow:0 1px 0 #19e6d0,0 2px 0 #0fb5b0,0 3px 0 #087a85,0 4px 0 #044653,0 6px 12px #00e5ff66}.brand small{display:block;font-size:13px;font-weight:400;text-shadow:none}`;
   const dash = home;
-  home = () => {
-    const brand = make($('page'), 'div', '🛡 WebVault', 'brand');
-    brand.dir = 'ltr';
-    make(brand, 'small', 'تصفح آمن وخفيف').dir = 'rtl';
-    dash();
-  };
-  if (!tab().url) show();
+  home = () => { const brand = make($('page'), 'div', '🛡 WebVault', 'brand'); brand.dir = 'ltr'; make(brand, 'small', 'تصفح آمن وخفيف').dir = 'rtl'; dash(); };
 
-  // محركات البحث
-  const searchers = {
-    'DuckDuckGo':'https://duckduckgo.com/?q=',
-    'Google':'https://www.google.com/search?q=',
-    'Bing':'https://www.bing.com/search?q=',
-    'Brave Search':'https://search.brave.com/search?q=',
-    'Yandex':'https://yandex.com/search/?text=',
-    'Mojeek':'https://www.mojeek.com/search?q=',
-    'Kagi':'https://kagi.com/search?q=',
-    'Startpage':'https://www.startpage.com/sp/search?query=',
-    'Perplexity':'https://www.perplexity.ai/search?q=',
-    'Yahoo':'https://search.yahoo.com/search?p='
-  };
-  const engineShort = {
-    'DuckDuckGo':'DDG','Google':'Go','Bing':'Bi','Brave Search':'Br',
-    'Yandex':'Ya','Mojeek':'Mo','Kagi':'Ka','Startpage':'St',
-    'Perplexity':'Pe','Yahoo':'Yh'
-  };
+  const searchers = {'DuckDuckGo':'https://duckduckgo.com/?q=','Google':'https://www.google.com/search?q=','Bing':'https://www.bing.com/search?q=','Brave Search':'https://search.brave.com/search?q=','Yandex':'https://yandex.com/search/?text=','Mojeek':'https://www.mojeek.com/search?q=','Kagi':'https://kagi.com/search?q=','Startpage':'https://www.startpage.com/sp/search?query=','Perplexity':'https://www.perplexity.ai/search?q=','Yahoo':'https://search.yahoo.com/search?p='};
+  const engineShort = {'DuckDuckGo':'DDG','Google':'Go','Bing':'Bi','Brave Search':'Br','Yandex':'Ya','Mojeek':'Mo','Kagi':'Ka','Startpage':'St','Perplexity':'Pe','Yahoo':'Yh'};
   const engine = () => searchers[S.engine] ? S.engine : 'DuckDuckGo';
   open = input => {
-    const v = input.trim();
-    if (!v) return;
+    const v = input.trim(); if (!v) return;
     const url = /^https?:\/\//i.test(v) ? v : /^\S+\.\S+$/.test(v) ? 'https://' + v : searchers[engine()] + encodeURIComponent(v);
-    const existed = tab().url;
-    tab().url = url; show();
-    if (existed) call('load', url);
+    const existed = tab().url; tab().url = url; show(); if (existed) call('load', url);
   };
-  function chooseEngine() {
-    panel();
-    row(['العودة', show]);
-    Object.keys(searchers).forEach(name => row([(name === engine() ? '✓ ' : '') + name, () => { S.engine = name; save(); chooseEngine(); }]));
-  }
-  const menuBeforeEngines = actions.menu;
-  actions.menu = () => {
-    menuBeforeEngines();
-    [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove());
-    row(['🔍 محرك البحث: ' + engine(), chooseEngine]);
-  };
+  function chooseEngine() { panel(); row(['العودة', show]); Object.keys(searchers).forEach(name => row([(name === engine() ? '✓ ' : '') + name, () => { S.engine = name; save(); chooseEngine(); }])); }
+  const menuEng = actions.menu;
+  actions.menu = () => { menuEng(); [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove()); row(['🔍 محرك البحث: ' + engine(), chooseEngine]); };
 
-  // اختيار محرك البحث داخل شريط البحث
   theme.textContent += '#engine{position:relative;min-width:38px;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid #2b6672;background:#12303a;font-weight:700}#engine select{position:absolute;inset:0;width:100%;opacity:0}';
-  const box = document.createElement('span');
-  box.id = 'engine';
-  const letter = make(box, 'span');
-  const select = make(box, 'select');
+  const box = document.createElement('span'); box.id = 'engine';
+  const letter = make(box, 'span'); const select = make(box, 'select');
   Object.keys(searchers).forEach(name => make(select, 'option', name).value = name);
   $('address').before(box);
-  select.onchange = () => {
-    S.engine = select.value; save(); sync();
-    const text = $('address').value.trim();
-    if (text && text !== tab().url) open(text);
-  };
+  select.onchange = () => { S.engine = select.value; save(); sync(); const text = $('address').value.trim(); if (text && text !== tab().url) open(text); };
   function sync() {
-    select.value = engine();
-    letter.textContent = (engineShort[engine()] || engine().slice(0, 2)) + '▾';
-    // تحديث عدد قواعد الحجب في اللوحة بعد تحميلها
-    document.querySelectorAll('.line').forEach(l => {
-      if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('en-GB');
-    });
+    select.value = engine(); letter.textContent = (engineShort[engine()] || engine().slice(0, 2)) + '▾';
+    document.querySelectorAll('.line').forEach(l => { if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('en-GB'); });
   }
-  sync();
-  setInterval(sync, 1500);
+  sync(); every(2, sync);
 
-  // الزر داخل مربع البحث
-  theme.textContent += '#searchbox{position:relative;flex:1;min-width:0;display:flex}#searchbox #address{width:100%;padding-right:46px}#searchbox #engine{position:absolute;right:3px;top:3px;bottom:3px;min-height:0;min-width:40px}';
-  const searchbox = document.createElement('span');
-  searchbox.id = 'searchbox';
-  $('address').before(searchbox);
-  searchbox.append($('address'), box);
-  $('address').placeholder = 'ابحث أو اكتب رابط…';
+  theme.textContent += '#searchbox{position:relative;flex:1;min-width:0;display:flex}#searchbox #address{width:100%;padding-inline-end:46px}#searchbox #engine{position:absolute;inset-inline-end:3px;top:3px;bottom:3px;min-height:0;min-width:40px}';
+  const searchbox = document.createElement('span'); searchbox.id = 'searchbox';
+  $('address').before(searchbox); searchbox.append($('address'), box);
+  $('address').placeholder = 'ابحث أو اكتب رابط…'; $('address').dir = 'auto';
 
-  // فحص المواقع
   function checkSite() {
-    let u = tab().url || (prompt('اكتب رابط الموقع') || '').trim();
-    if (!u) return;
+    let u = tab().url || (prompt('اكتب رابط الموقع') || '').trim(); if (!u) return;
     if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
-    const h = host(u);
-    if (!h) return alert('الرابط غير صحيح');
-    const warnings = risks(u);
-    panel();
-    row(['العودة', show]);
-    const card = make($('page'), 'div', '', 'card');
-    make(card, 'h3', h).dir = 'ltr';
+    const h = host(u); if (!h) return alert('الرابط غير صحيح');
+    const warnings = risks(u); panel(); row(['العودة', show]);
+    const card = make($('page'), 'div', '', 'card'); make(card, 'h3', h).dir = 'ltr';
     if (!warnings.length) make(card, 'div', 'مفيش علامات خطر واضحة، لكن ده مش ضمان إنه آمن.');
     warnings.forEach(w => make(card, 'div', '⚠️ ' + w));
     row(['فحص في VirusTotal', () => open('https://www.virustotal.com/gui/domain/' + h)]);
     row(['فحص Google للتصفح الآمن', () => open('https://transparencyreport.google.com/safe-browsing/search?url=' + encodeURIComponent(h))]);
   }
-  const menuBeforeCheck = actions.menu;
-  actions.menu = () => {
-    menuBeforeCheck();
-    row(['🛡 فحص الموقع', checkSite]);
-  };
+  const menuChk = actions.menu; actions.menu = () => { menuChk(); row(['🛡 فحص الموقع', checkSite]); };
 
-  // الفحص التلقائي
   function risks(u) {
     const h = host(u), list = [];
     if (/^http:/i.test(u)) list.push('الاتصال غير مشفر (http)');
@@ -428,133 +290,83 @@ document.addEventListener('deviceready', () => {
     return list;
   }
   const checked = new Set();
-  setInterval(() => {
-    const u = tab().url, h = host(u);
-    if (!h) return;
-    const found = risks(u), key = h + found.join();
-    if (!found.length || checked.has(key)) return;
+  every(1, () => {
+    const u = tab().url, h = host(u); if (!h) return;
+    const found = risks(u), key = h + found.join(); if (!found.length || checked.has(key)) return;
     checked.add(key);
     if (confirm('⚠️ تحذير: ' + h + '\n' + found.join('\n') + '\n\nترجع للصفحة السابقة؟')) call('back');
-  }, 1000);
+  });
 
-  // مزيد من المميزات
   theme.textContent += '[data-do=home]{background:radial-gradient(circle at top,#0f7d86,#0a1a20 75%);border:1px solid #19e6d0;border-radius:18px 18px 10px 10px}';
+  const needPage = () => { if (tab().url) return tab().url; alert('افتح صفحة الأول'); };
+  const translate = () => { const u = needPage(); if (u) open('https://translate.google.com/translate?sl=auto&tl=ar&u=' + encodeURIComponent(u)); };
+  const summarize = () => { const u = needPage(); if (u) open('https://www.perplexity.ai/search?q=' + encodeURIComponent('لخص هذه الصفحة بالعربي: ' + u)); };
+  const clean = async () => { if (!confirm('مسح الكوكيز والذاكرة المؤقتة والسجل؟')) return; await call('clear'); hist = []; store(); alert('تم التنظيف'); };
+  const speed = async () => { S.noImg = !S.noImg; save(); await call('images', S.noImg); alert(S.noImg ? 'وضع السرعة شغال: الصور متوقفة' : 'وضع السرعة متوقف: الصور رجعت'); };
 
-  const needPage = () => {
-    if (tab().url) return tab().url;
-    alert('افتح صفحة الأول');
-  };
-  const translate = () => {
-    const u = needPage();
-    if (u) open('https://translate.google.com/translate?sl=auto&tl=ar&u=' + encodeURIComponent(u));
-  };
-  const summarize = () => {
-    const u = needPage();
-    if (u) open('https://www.perplexity.ai/search?q=' + encodeURIComponent('لخص هذه الصفحة بالعربي: ' + u));
-  };
-  const clean = async () => {
-    if (!confirm('مسح الكوكيز والذاكرة المؤقتة والسجل؟')) return;
-    await call('clear');
-    hist = []; store();
-    alert('تم التنظيف');
-  };
-  const speed = async () => {
-    S.noImg = !S.noImg; save();
-    await call('images', S.noImg);
-    alert(S.noImg ? 'وضع السرعة شغال: الصور متوقفة' : 'وضع السرعة متوقف: الصور رجعت');
-  };
   function privacy() {
-    const h = host(tab().url);
-    panel();
-    row(['العودة', show]);
+    const h = host(tab().url); panel(); row(['العودة', show]);
     row([S.on ? 'منع التتبع والإعلانات: شغال ✓' : 'منع التتبع والإعلانات: متوقف', () => { S.on = !S.on; save(); protect(); shield(); privacy(); }]);
-    if (h) row([(S.off.includes(h) ? 'تفعيل' : 'إيقاف') + ' الحماية لموقع ' + h, () => {
-      S.off = S.off.includes(h) ? S.off.filter(x => x !== h) : [...S.off, h]; save(); protect(); privacy(); }]);
+    if (h) row([(S.off.includes(h) ? 'تفعيل' : 'إيقاف') + ' الحماية لموقع ' + h, () => { S.off = S.off.includes(h) ? S.off.filter(x => x !== h) : [...S.off, h]; save(); protect(); privacy(); }]);
+    row([S.private ? 'وضع التصفح الخاص: شغال ✓' : 'وضع التصفح الخاص: متوقف', () => { S.private = !S.private; save(); if (!S.private) clean(); privacy(); }]);
+    row([obsOn() ? 'إخفاء الإعلانات الثابتة: شغال ✓' : 'إخفاء الإعلانات الثابتة: متوقف', async () => { S.obs = !obsOn(); save(); await call('obs', obsOn()); if (tab().url) call('reload'); privacy(); }]);
     row(['مسح الكوكيز والسجل', clean]);
   }
 
-  const homeBeforeMore = home;
-  home = () => {
-    homeBeforeMore();
-    const card = make($('page'), 'div', '', 'card');
-    make(card, 'h3', '✨ مزيد من المميزات');
-    const g = make(card, 'div', '', 'grid');
-    tile(g, '⚡\nوضع السرعة', speed);
-    tile(g, '🔒\nالخصوصية', privacy);
-    tile(g, '🌐\nترجمة الصفحة', translate);
-    tile(g, '🤖\nتلخيص AI', summarize);
-    tile(g, '🧹\nتنظيف البيانات', clean);
-    tile(g, '🔍\nمحرك البحث', chooseEngine);
+  const exportData = () => {
+    const data = JSON.stringify({favs:S.favs,folders:S.folders,engine:S.engine,noImg:!!S.noImg,on:S.on,off:S.off,total:S.total,obs:obsOn()}, null, 2);
+    panel(); row(['العودة', show]); const card = make($('page'), 'div', '', 'card'); make(card, 'h3', 'تصدير البيانات');
+    const ta = make(card, 'textarea'); ta.value = data; ta.style.cssText = 'width:100%;height:220px;background:#09232c;color:#fff;border:1px solid #286b77;border-radius:14px;padding:10px;direction:ltr;font-size:12px';
+    row(['نسخ إلى الحافظة', () => { ta.select(); ta.setSelectionRange(0, ta.value.length); try { document.execCommand('copy'); alert('تم النسخ'); } catch (e) { alert('حدد النص وانسخه يدوياً'); } }]);
+    row(['حفظ كملف JSON', () => call('dlstart', 'data:application/json;charset=utf-8,' + encodeURIComponent(data))]);
   };
-  const menuBeforeMore = actions.menu;
-  actions.menu = () => {
-    menuBeforeMore();
-    row(['🌐 ترجمة الصفحة', translate]);
-    row(['🤖 تلخيص الصفحة بالذكاء الاصطناعي', summarize]);
-    row(['🔒 مركز الخصوصية', privacy]);
+  const importData = () => {
+    const s = prompt('الصق بيانات JSON هنا'); if (!s) return;
+    try {
+      const o = JSON.parse(s);
+      if (Array.isArray(o.favs)) S.favs = o.favs; if (Array.isArray(o.folders)) S.folders = o.folders;
+      if (typeof o.engine === 'string') S.engine = o.engine; if (typeof o.noImg === 'boolean') S.noImg = o.noImg;
+      if (typeof o.on === 'boolean') S.on = o.on; if (Array.isArray(o.off)) S.off = o.off;
+      if (typeof o.total === 'number') S.total = o.total; if (typeof o.obs === 'boolean') S.obs = o.obs;
+      save(); alert('تم الاستيراد'); show();
+    } catch (e) { alert('بيانات JSON غير صالحة'); }
   };
-  if (!tab().url) show();
 
-  // أيقونة التنزيل: تظهر أثناء التنزيل أو عند اكتمال ملف جديد
-  const dlButton = document.createElement('button');
-  dlButton.hidden = true;
-  dlButton.style.cssText = 'padding:0 8px;font-weight:700';
-  $('ai').before(dlButton);
-  let pending = new Set(), finished = 0;
+  const homeMore = home;
+  home = () => {
+    homeMore(); const card = make($('page'), 'div', '', 'card'); make(card, 'h3', '✨ مزيد من المميزات'); const g = make(card, 'div', '', 'grid');
+    tile(g, '⚡\nوضع السرعة', speed); tile(g, '🔒\nالخصوصية', privacy); tile(g, '🌐\nترجمة الصفحة', translate);
+    tile(g, '🤖\nتلخيص AI', summarize); tile(g, '🧹\nتنظيف البيانات', clean); tile(g, '🔍\nمحرك البحث', chooseEngine);
+  };
+  const menuMore = actions.menu;
+  actions.menu = () => {
+    menuMore(); row(['🌐 ترجمة الصفحة', translate]); row(['🤖 تلخيص الصفحة بالذكاء الاصطناعي', summarize]);
+    row(['🔒 مركز الخصوصية', privacy]); row(['📤 تصدير البيانات', exportData]); row(['📥 استيراد البيانات', importData]);
+  };
+
+  const dlButton = document.createElement('button'); dlButton.hidden = true; dlButton.style.cssText = 'padding:0 8px;font-weight:700'; $('ai').before(dlButton);
+  let pending = new Set(), finished = 0, dlPoll = 2, dlTick = 0;
   dlButton.onclick = () => { finished = 0; dlButton.hidden = !pending.size; showDownloads(); };
-  setInterval(async () => {
+  every(1, async () => {
+    if (++dlTick < dlPoll) return; dlTick = 0;
     const items = await call('downloads');
     finished += items.filter(d => d.status === 8 && pending.has(d.id)).length;
     pending = new Set(items.filter(d => d.status === 1 || d.status === 2).map(d => d.id));
-    dlButton.hidden = !pending.size && !finished;
-    dlButton.textContent = pending.size ? '⬇ ' + pending.size : '✅⬇';
-  }, 1000);
+    dlButton.hidden = !pending.size && !finished; dlButton.textContent = pending.size ? '⬇ ' + pending.size : '✅⬇';
+    dlPoll = (pending.size || finished) ? 1 : 3;
+  });
 
-  // زر التنزيلات في شريط التنقل
-  const dlTab = document.createElement('button');
-  dlTab.textContent = '⬇';
-  dlTab.dataset.tab = 'downloads';
+  const dlTab = document.createElement('button'); dlTab.textContent = '⬇'; dlTab.dataset.tab = 'downloads';
   dlTab.onclick = e => { e.stopPropagation(); showDownloads(); };
   document.querySelector('nav').insertBefore(dlTab, document.querySelector('nav [data-do=menu]'));
   theme.textContent += "nav button[data-tab=downloads]::after{content:'التنزيلات'}";
 
-  // تعديلات مراجعة الواجهة
-  function about() {
-    panel();
-    row(['العودة', show]);
-    const card = make($('page'), 'div', '', 'card');
-    make(card, 'h3', 'WebVault');
-    make(card, 'div', 'المطور محمد جمال', 'dev');
-  }
+  function about() { panel(); row(['العودة', show]); const card = make($('page'), 'div', '', 'card'); make(card, 'h3', 'WebVault'); make(card, 'div', 'المطور محمد جمال', 'dev'); }
   const shieldBase = shield;
-  shield = () => {
-    shieldBase();
-    if (!tab().url && S.on) $('shield').textContent = 'محمي ' + (S.total || 0);
-  };
-  setInterval(shield, 1500);
-  theme.textContent += `
-  :root{--bg:#041116;--card:#0b252e;--ink:#effcff;--on:#11d7cb;color-scheme:dark}
-  body{background:radial-gradient(ellipse at 50% -10%,#12606b 0%,#06171d 44%,#02080b 100%);color:#effcff}
-  header,nav{background:linear-gradient(145deg,#102e38,#06151b);border:1px solid #1a6570;box-shadow:0 0 18px #00e5ff24}
-  header{border-radius:0 0 22px 22px}nav{border-radius:22px 22px 0 0;padding:7px 4px}
-  header button,header input,nav button{background:linear-gradient(145deg,#183c47,#091c23);border:1px solid #286574;border-radius:14px;color:#effcff}
-  #page{padding:12px;background:transparent}
-  .brand{font-size:34px;letter-spacing:-.5px;margin:8px 0 18px;text-shadow:0 0 16px #00e5ff}
-  .brand small{font-size:14px;color:#c5e7ec;margin-top:4px}
-  .card{background:linear-gradient(145deg,#12333e 0%,#071a21 100%);border:1px solid #19c9d477;border-radius:23px;padding:16px;margin-bottom:14px;box-shadow:0 7px 18px #0009,inset 0 0 18px #00e5ff13}
-  .card h3{font-size:19px;color:#f0fdff;margin-bottom:12px}
-  .big{font-size:38px;color:#f5ffff;text-shadow:0 0 12px #00d9e755}
-  .line{padding:8px 2px;border-bottom:1px solid #1d5962;color:#d8f2f5}
-  .grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-  .grid button:not(.site),.card>button{min-height:82px;border:1px solid #267180;border-radius:17px;background:linear-gradient(155deg,#16404b,#09212a);color:#effcff;box-shadow:0 4px 0 #020a0d,0 0 10px #00d9e51c;white-space:pre-line;line-height:1.35;font-size:13px}
-  .grid button.site{padding:5px 1px;gap:5px}.dot{width:54px;height:54px;font-size:22px;box-shadow:0 0 0 3px #16d9d044,0 5px 10px #000a,inset 0 2px 5px #fff4}
-  .label{font-size:12px;color:#eafcff}.card>input,header input{background:#09232c;border:1px solid #286b77;border-radius:14px;color:#fff;padding:12px}
-  nav button{font-size:21px;min-height:58px}nav button::after{color:#b9f5f5;font-size:10px}
-  [data-do=home]{background:radial-gradient(circle at top,#0b8f9b,#09212a 75%);border:1px solid #1de5e5;box-shadow:0 0 18px #00e5ff55}
-  button:active{filter:brightness(1.35);transform:translateY(2px)}
-  header,nav{box-shadow:0 0 15px #00e5ff25}.dev{font-size:18px;font-weight:700}
-  input::placeholder{color:#b9d6dc}
-  @media(max-width:380px){.grid{gap:5px}.grid button:not(.site){font-size:11px;padding:3px}.label{font-size:11px}.dot{width:46px;height:46px}}
-  `;
+  shield = () => { shieldBase(); if (!tab().url && S.on) $('shield').textContent = 'محمي ' + (S.total || 0); };
+  every(2, shield);
+
+  theme.textContent += `:root{--bg:#041116;--card:#0b252e;--ink:#effcff;--on:#11d7cb;color-scheme:dark}body{background:radial-gradient(ellipse at 50% -10%,#12606b 0%,#06171d 44%,#02080b 100%);color:#effcff}header,nav{background:linear-gradient(145deg,#102e38,#06151b);border:1px solid #1a6570;box-shadow:0 0 18px #00e5ff24}header{border-radius:0 0 22px 22px}nav{border-radius:22px 22px 0 0;padding:7px 4px}header button,header input,nav button{background:linear-gradient(145deg,#183c47,#091c23);border:1px solid #286574;border-radius:14px;color:#effcff}#page{padding:12px;background:transparent}.brand{font-size:34px;letter-spacing:-.5px;margin:8px 0 18px;text-shadow:0 0 16px #00e5ff}.brand small{font-size:14px;color:#c5e7ec;margin-top:4px}.card{background:linear-gradient(145deg,#12333e 0%,#071a21 100%);border:1px solid #19c9d477;border-radius:23px;padding:16px;margin-bottom:14px;box-shadow:0 7px 18px #0009,inset 0 0 18px #00e5ff13}.card h3{font-size:19px;color:#f0fdff;margin-bottom:12px}.big{font-size:38px;color:#f5ffff;text-shadow:0 0 12px #00d9e755}.line{padding:8px 2px;border-bottom:1px solid #1d5962;color:#d8f2f5}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.grid button:not(.site),.card>button{min-height:82px;border:1px solid #267180;border-radius:17px;background:linear-gradient(155deg,#16404b,#09212a);color:#effcff;box-shadow:0 4px 0 #020a0d,0 0 10px #00d9e51c;white-space:pre-line;line-height:1.35;font-size:13px}.grid button.site{padding:5px 1px;gap:5px}.dot{width:54px;height:54px;font-size:22px;box-shadow:0 0 0 3px #16d9d044,0 5px 10px #000a,inset 0 2px 5px #fff4}.label{font-size:12px;color:#eafcff}.card>input,header input{background:#09232c;border:1px solid #286b77;border-radius:14px;color:#fff;padding:12px}nav button{font-size:21px;min-height:58px}nav button::after{color:#b9f5f5;font-size:10px}[data-do=home]{background:radial-gradient(circle at top,#0b8f9b,#09212a 75%);border:1px solid #1de5e5;box-shadow:0 0 18px #00e5ff55}button:active{filter:brightness(1.35);transform:translateY(2px)}header,nav{box-shadow:0 0 15px #00e5ff25}.dev{font-size:18px;font-weight:700}input::placeholder{color:#b9d6dc}@media(max-width:380px){.grid{gap:5px}.grid button:not(.site){font-size:11px;padding:3px}.label{font-size:11px}.dot{width:46px;height:46px}}`;
   shield();
+  if (!tab().url) show();
 });
