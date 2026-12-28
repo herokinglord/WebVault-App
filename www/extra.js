@@ -2,6 +2,7 @@ document.addEventListener('deviceready', () => {
   S.favs = S.favs || []; S.folders = S.folders || []; S.off = S.off || []; S.total = S.total || 0;
   S.aiProvider = S.aiProvider || 'gemini';
   S.aiKeys = S.aiKeys || {};
+  S.geminiModel = S.geminiModel || null;
 
   const obsOn = () => S.obs !== false;
   const css = document.createElement('style');
@@ -54,8 +55,11 @@ document.addEventListener('deviceready', () => {
         const rowDiv = make(list, 'div'); rowDiv.style.cssText = 'display:flex;gap:6px;margin-bottom:6px';
         const b = make(rowDiv, 'button', '');
         b.style.cssText = 'flex:1;text-align:start;direction:auto;min-height:48px;border-radius:14px;border:1px solid #286574;background:linear-gradient(#173540,#0a1a20);color:#effcff;padding:8px 10px;overflow-wrap:anywhere';
-        let name = x.url; try { name = decodeURIComponent(x.url.replace(/^https?:\/\//, '')); } catch (e) {}
-        b.textContent = name; b.onclick = () => open(x.url);
+        let name = x.url;
+        if (x.url.startsWith('ai://')) name = '🤖 ' + x.url.slice(5);
+        else try { name = decodeURIComponent(x.url.replace(/^https?:\/\//, '')); } catch (e) {}
+        b.textContent = name;
+        b.onclick = () => { if (x.url.startsWith('ai://')) aiSearch(x.url.slice(5)); else open(x.url); };
         const d = make(rowDiv, 'button', '✕');
         d.style.cssText = 'width:46px;min-height:48px;border-radius:14px;border:1px solid #5a2a2a;background:linear-gradient(#3a1a1a,#1a0a0a);color:#ffb4b4';
         d.onclick = () => { hist.splice(i, 1); store(); render(); };
@@ -241,24 +245,48 @@ document.addEventListener('deviceready', () => {
 
   const searchers = {'DuckDuckGo':'https://duckduckgo.com/?q=','Google':'https://www.google.com/search?q=','Bing':'https://www.bing.com/search?q=','Brave Search':'https://search.brave.com/search?q=','Yandex':'https://yandex.com/search/?text=','Mojeek':'https://www.mojeek.com/search?q=','Kagi':'https://kagi.com/search?q=','Startpage':'https://www.startpage.com/sp/search?query=','Perplexity':'https://www.perplexity.ai/search?q=','Yahoo':'https://search.yahoo.com/search?p='};
   const engineShort = {'DuckDuckGo':'DDG','Google':'Go','Bing':'Bi','Brave Search':'Br','Yandex':'Ya','Mojeek':'Mo','Kagi':'Ka','Startpage':'St','Perplexity':'Pe','Yahoo':'Yh'};
-  const engine = () => searchers[S.engine] ? S.engine : 'DuckDuckGo';
+  const engine = () => (S.engine === 'AI' || searchers[S.engine]) ? S.engine : 'DuckDuckGo';
+
   open = input => {
     const v = input.trim(); if (!v) return;
-    const url = /^https?:\/\//i.test(v) ? v : /^\S+\.\S+$/.test(v) ? 'https://' + v : searchers[engine()] + encodeURIComponent(v);
-    const existed = tab().url; tab().url = url; show(); if (existed) call('load', url);
+    const eng = engine();
+    if (eng === 'AI') {
+      if (/^https?:\/\//i.test(v) || /^\S+\.\S+$/.test(v)) {
+        const url = /^https?:\/\//i.test(v) ? v : 'https://' + v;
+        const existed = tab().url;
+        tab().url = url; show();
+        if (existed) call('load', url);
+        return;
+      }
+      aiSearch(v);
+      return;
+    }
+    const url = /^https?:\/\//i.test(v) ? v : /^\S+\.\S+$/.test(v) ? 'https://' + v : searchers[eng] + encodeURIComponent(v);
+    const existed = tab().url;
+    tab().url = url; show();
+    if (existed) call('load', url);
   };
-  function chooseEngine() { panel(); row(['العودة', show]); Object.keys(searchers).forEach(name => row([(name === engine() ? '✓ ' : '') + name, () => { S.engine = name; save(); chooseEngine(); }])); }
+
+  function chooseEngine() {
+    panel(); row(['العودة', show]);
+    row([(engine() === 'AI' ? '✓ ' : '') + '🤖 ذكاء اصطناعي (AI)', () => { S.engine = 'AI'; save(); chooseEngine(); sync(); }]);
+    Object.keys(searchers).forEach(name => row([(name === engine() ? '✓ ' : '') + name, () => { S.engine = name; save(); chooseEngine(); sync(); }]));
+  }
   const menuEng = actions.menu;
-  actions.menu = () => { menuEng(); [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove()); row(['🔍 محرك البحث: ' + engine(), chooseEngine]); };
+  actions.menu = () => { menuEng(); [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove()); row(['🔍 محرك البحث: ' + (engine() === 'AI' ? '🤖 AI' : engine()), chooseEngine]); };
 
   theme.textContent += '#engine{position:relative;min-width:38px;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid #2b6672;background:#12303a;font-weight:700}#engine select{position:absolute;inset:0;width:100%;opacity:0}';
   const box = document.createElement('span'); box.id = 'engine';
   const letter = make(box, 'span'); const select = make(box, 'select');
+  const aiOpt = make(select, 'option', '🤖 AI'); aiOpt.value = 'AI';
   Object.keys(searchers).forEach(name => make(select, 'option', name).value = name);
   $('address').before(box);
   select.onchange = () => { S.engine = select.value; save(); sync(); const text = $('address').value.trim(); if (text && text !== tab().url) open(text); };
   function sync() {
-    select.value = engine(); letter.textContent = (engineShort[engine()] || engine().slice(0, 2)) + '▾';
+    select.value = engine();
+    letter.textContent = (engineShort[engine()] || engine().slice(0, 2)) + '▾';
+    const addr = $('address');
+    if (addr) addr.placeholder = engine() === 'AI' ? 'اسأل الذكاء الاصطناعي…' : 'ابحث أو اكتب رابط…';
     document.querySelectorAll('.line').forEach(l => { if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('en-GB'); });
   }
   sync(); every(2, sync);
@@ -266,7 +294,7 @@ document.addEventListener('deviceready', () => {
   theme.textContent += '#searchbox{position:relative;flex:1;min-width:0;display:flex}#searchbox #address{width:100%;padding-inline-end:46px}#searchbox #engine{position:absolute;inset-inline-end:3px;top:3px;bottom:3px;min-height:0;min-width:40px}';
   const searchbox = document.createElement('span'); searchbox.id = 'searchbox';
   $('address').before(searchbox); searchbox.append($('address'), box);
-  $('address').placeholder = 'ابحث أو اكتب رابط…'; $('address').dir = 'auto';
+  $('address').dir = 'auto';
 
   function checkSite() {
     let u = tab().url || (prompt('اكتب رابط الموقع') || '').trim(); if (!u) return;
@@ -314,7 +342,7 @@ document.addEventListener('deviceready', () => {
   }
 
   const exportData = () => {
-    const data = JSON.stringify({favs:S.favs,folders:S.folders,engine:S.engine,noImg:!!S.noImg,on:S.on,off:S.off,total:S.total,obs:obsOn(),aiProvider:S.aiProvider,aiKeys:S.aiKeys}, null, 2);
+    const data = JSON.stringify({favs:S.favs,folders:S.folders,engine:S.engine,noImg:!!S.noImg,on:S.on,off:S.off,total:S.total,obs:obsOn(),aiProvider:S.aiProvider,aiKeys:S.aiKeys,geminiModel:S.geminiModel}, null, 2);
     panel(); row(['العودة', show]); const card = make($('page'), 'div', '', 'card'); make(card, 'h3', 'تصدير البيانات');
     const ta = make(card, 'textarea'); ta.value = data; ta.style.cssText = 'width:100%;height:220px;background:#09232c;color:#fff;border:1px solid #286b77;border-radius:14px;padding:10px;direction:ltr;font-size:12px';
     row(['نسخ إلى الحافظة', () => { ta.select(); ta.setSelectionRange(0, ta.value.length); try { document.execCommand('copy'); alert('تم النسخ'); } catch (e) { alert('حدد النص وانسخه يدوياً'); } }]);
@@ -329,20 +357,14 @@ document.addEventListener('deviceready', () => {
       if (typeof o.on === 'boolean') S.on = o.on; if (Array.isArray(o.off)) S.off = o.off;
       if (typeof o.total === 'number') S.total = o.total; if (typeof o.obs === 'boolean') S.obs = o.obs;
       if (typeof o.aiProvider === 'string') S.aiProvider = o.aiProvider; if (o.aiKeys && typeof o.aiKeys === 'object') S.aiKeys = o.aiKeys;
+      if (typeof o.geminiModel === 'string' || o.geminiModel === null) S.geminiModel = o.geminiModel;
       save(); alert('تم الاستيراد'); show();
     } catch (e) { alert('بيانات JSON غير صالحة'); }
   };
 
   // ========== الذكاء الاصطناعي (APIs حقيقية) ==========
   const apiProviders = {
-    'gemini': {
-      name: 'Gemini (مجاني)',
-      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent',
-      headers: k => ({'x-goog-api-key': k}),
-      body: t => ({contents: [{parts: [{text: t}]}]}),
-      parse: r => (r && r.candidates && r.candidates[0] && r.candidates[0].content && r.candidates[0].content.parts && r.candidates[0].content.parts[0] && r.candidates[0].content.parts[0].text) || '',
-      help: 'aistudio.google.com/apikey'
-    },
+    'gemini': { name: 'Gemini (مجاني)', help: 'aistudio.google.com/apikey' },
     'openai': {
       name: 'OpenAI',
       url: 'https://api.openai.com/v1/chat/completions',
@@ -371,15 +393,105 @@ document.addEventListener('deviceready', () => {
     ta.remove();
   };
 
+  // ===== إدارة نماذج Gemini ديناميكياً =====
+  const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+  let geminiModelsCache = null, geminiModelsAt = 0;
+
+  async function geminiListModels(apiKey) {
+    if (geminiModelsCache && Date.now() - geminiModelsAt < 3600e3) return geminiModelsCache;
+    try {
+      const raw = await call('aipost', JSON.stringify({
+        method: 'GET',
+        url: GEMINI_MODELS_URL + '?pageSize=200',
+        headers: {'x-goog-api-key': apiKey}
+      }));
+      const data = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+      if (data.status >= 400) return null;
+      const parsed = JSON.parse(data.body);
+      const models = (parsed.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => String(m.name || '').replace(/^models\//, ''))
+        .filter(Boolean);
+      geminiModelsCache = models; geminiModelsAt = Date.now();
+      return models;
+    } catch (e) { return null; }
+  }
+
+  function pickGeminiModel(models) {
+    if (!models || !models.length) return null;
+    const rank = n => {
+      let s = 0;
+      if (/flash/i.test(n)) s += 100;
+      else if (/pro/i.test(n)) s += 50;
+      if (/preview|exp|thinking|vision|audio|tts|image/i.test(n)) s -= 40;
+      const m = n.match(/(\d+)(?:\.(\d+))?/);
+      if (m) s += parseFloat(m[0]) * 8;
+      return s;
+    };
+    return [...models].sort((a, b) => rank(b) - rank(a))[0];
+  }
+
   async function aiCall(prompt) {
     const p = aiCurrentProvider(), cfg = apiProviders[p], key = aiGetKey(p);
-    if (!key) return { error: 'لم تُدخل مفتاح API لـ ' + cfg.name + ' — افتح الإعدادات' };
+    if (!key) return { error: 'لم تُدخل مفتاح API لـ ' + cfg.name + ' — افتح ⚙️ الإعدادات' };
+
+    if (p === 'gemini') {
+      const tryModel = async (m) => {
+        const url = GEMINI_MODELS_URL + '/' + encodeURIComponent(m) + ':generateContent';
+        let raw;
+        try {
+          raw = await call('aipost', JSON.stringify({
+            url,
+            headers: {'x-goog-api-key': key},
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+          }));
+        } catch (e) { return { error: 'فشل الاتصال: ' + e }; }
+        const data = (typeof raw === 'string') ? JSON.parse(raw) : raw;
+        if (data.status === 404) return { retry404: true, msg: data.body };
+        if (data.status >= 400) {
+          let msg = data.body;
+          try {
+            const j = JSON.parse(data.body);
+            msg = (j.error && j.error.message) || (j.error && j.error.status) || data.body;
+          } catch (e) {}
+          return { error: 'HTTP ' + data.status + ': ' + String(msg).slice(0, 300) };
+        }
+        let parsed; try { parsed = JSON.parse(data.body); } catch (e) { return { error: 'رد غير صالح من Gemini' }; }
+        if (parsed.promptFeedback && parsed.promptFeedback.blockReason) {
+          return { error: 'تم حظر الطلب: ' + parsed.promptFeedback.blockReason };
+        }
+        const cand = parsed.candidates && parsed.candidates[0];
+        const parts = (cand && cand.content && cand.content.parts) || [];
+        const text = parts.map(x => x.text || '').join('').trim();
+        if (!text) return { error: 'رد فارغ من Gemini' + (cand && cand.finishReason ? ' (' + cand.finishReason + ')' : '') };
+        return { text };
+      };
+
+      let model = S.geminiModel;
+      if (!model) {
+        const models = await geminiListModels(key);
+        model = pickGeminiModel(models);
+        if (!model) return { error: 'تعذر جلب قائمة نماذج Gemini — تحقق من المفتاح أو افتح الإعدادات' };
+      }
+
+      let r = await tryModel(model);
+      if (r.retry404) {
+        geminiModelsCache = null;
+        const models = await geminiListModels(key);
+        const pick = pickGeminiModel(models);
+        if (pick && pick !== model) {
+          const r2 = await tryModel(pick);
+          if (r2.text) { S.geminiModel = pick; save(); return r2; }
+          if (r2.error) return r2;
+        }
+        return { error: 'الموديل «' + model + '» غير متاح حالياً. افتح ⚙️ الإعدادات → «تحديث الموديل» لاختيار واحد متاح.' };
+      }
+      if (r.text && !S.geminiModel) { S.geminiModel = model; save(); }
+      return r;
+    }
+
     try {
-      const payload = JSON.stringify({
-        url: cfg.url,
-        headers: cfg.headers(key),
-        body: JSON.stringify(cfg.body(prompt))
-      });
+      const payload = JSON.stringify({ url: cfg.url, headers: cfg.headers(key), body: JSON.stringify(cfg.body(prompt)) });
       const raw = await call('aipost', payload);
       const data = (typeof raw === 'string') ? JSON.parse(raw) : raw;
       if (data.status >= 400) {
@@ -394,9 +506,7 @@ document.addEventListener('deviceready', () => {
       const text = cfg.parse(parsed);
       if (!text) return { error: 'رد فارغ من الخدمة' };
       return { text: text };
-    } catch (e) {
-      return { error: 'فشل الاتصال: ' + e };
-    }
+    } catch (e) { return { error: 'فشل الاتصال: ' + e }; }
   }
 
   function aiSettings() {
@@ -424,6 +534,37 @@ document.addEventListener('deviceready', () => {
         save(); aiSettings();
       };
     });
+
+    if (aiCurrentProvider() === 'gemini') {
+      const mc = make($('page'), 'div', '', 'card');
+      make(mc, 'h3', '🧠 موديل Gemini');
+      const cur = S.geminiModel || 'تلقائي (يُختار من المتاح)';
+      const curEl = make(mc, 'div', 'الحالي: ' + cur);
+      curEl.style.cssText = 'font-size:13px;color:#b9d6dc;margin-bottom:10px;direction:ltr';
+      const g = make(mc, 'div', '', 'grid');
+      tile(g, '🔄\nتحديث تلقائي', async () => {
+        const key = aiGetKey('gemini'); if (!key) return alert('أدخل المفتاح أولاً');
+        geminiModelsCache = null;
+        const models = await geminiListModels(key);
+        const pick = pickGeminiModel(models);
+        if (pick) { S.geminiModel = pick; save(); alert('تم اختيار: ' + pick); aiSettings(); }
+        else alert('تعذر جلب القائمة — تحقق من المفتاح أو اتصالك');
+      });
+      tile(g, '✍️\nكتابة يدوية', () => {
+        const v = prompt('اسم موديل Gemini (بدون models/):', S.geminiModel || 'gemini-2.5-flash');
+        if (v === null) return;
+        S.geminiModel = v.trim() || null;
+        save(); aiSettings();
+      });
+      tile(g, '📋\nعرض المتاح', async () => {
+        const key = aiGetKey('gemini'); if (!key) return alert('أدخل المفتاح أولاً');
+        geminiModelsCache = null;
+        const models = await geminiListModels(key);
+        if (!models || !models.length) return alert('لا توجد نماذج أو المفتاح غير صحيح');
+        alert('النماذج المتاحة:\n\n' + models.join('\n'));
+      });
+    }
+
     const helpCard = make($('page'), 'div', '', 'card');
     make(helpCard, 'h3', '📖 كيف أحصل على مفتاح؟');
     Object.values(apiProviders).forEach(p => {
@@ -457,6 +598,7 @@ document.addEventListener('deviceready', () => {
     copyBtn.onclick = () => { if (last) { copyTextAI(last); alert('تم النسخ'); } };
     send.onclick = async () => {
       const t = q.value.trim(); if (!t) return;
+      if (!S.private) { const aiUrl = 'ai://' + t; hist = [{url: aiUrl, time: Date.now()}, ...hist.filter(x => x.url !== aiUrl)].slice(0, 100); store(); }
       send.disabled = true; send.textContent = '⏳ جاري التفكير…';
       resBox.style.display = 'block'; resBox.textContent = '...'; copyBtn.style.display = 'none';
       const r = await aiCall(t);
@@ -464,6 +606,61 @@ document.addEventListener('deviceready', () => {
       if (r.error) { resBox.textContent = '⚠️ ' + r.error; last = ''; }
       else { resBox.textContent = r.text; last = r.text; copyBtn.style.display = 'block'; }
     };
+  }
+
+  let aiLastText = '';
+  async function aiSearch(query) {
+    query = (query || '').trim();
+    if (!query) return;
+
+    if (!S.private) {
+      const aiUrl = 'ai://' + query;
+      hist = [{url: aiUrl, time: Date.now()}, ...hist.filter(x => x.url !== aiUrl)].slice(0, 100);
+      store();
+    }
+
+    panel();
+    row(['← العودة', show]);
+    row(['🔍 سؤال جديد', () => {
+      const q2 = prompt('اكتب سؤالك للذكاء الاصطناعي:');
+      if (q2 && q2.trim()) aiSearch(q2.trim());
+    }]);
+
+    const qCard = make($('page'), 'div', '', 'card');
+    const qLabel = make(qCard, 'div', '🔍 ' + apiProviders[aiCurrentProvider()].name);
+    qLabel.style.cssText = 'font-size:12px;color:#8fdfe8;margin-bottom:6px';
+    const qText = make(qCard, 'div', query);
+    qText.style.cssText = 'font-size:15px;color:#effcff;line-height:1.6;direction:auto;font-weight:500;word-break:break-word';
+
+    const resCard = make($('page'), 'div', '', 'card');
+    const loading = make(resCard, 'div', '⏳ جاري التفكير…');
+    loading.style.cssText = 'text-align:center;padding:30px 10px;color:#8fdfe8;font-size:15px';
+
+    const r = await aiCall(query);
+    resCard.textContent = '';
+
+    if (r.error) {
+      aiLastText = '';
+      const err = make(resCard, 'div', '⚠️ ' + r.error);
+      err.style.cssText = 'color:#ffb4b4;font-size:14px;line-height:1.7;direction:auto;padding:14px 0;word-break:break-word';
+      const g = make(resCard, 'div', '', 'grid');
+      g.style.marginTop = '10px';
+      tile(g, '🔄\nإعادة المحاولة', () => aiSearch(query));
+      tile(g, '⚙️\nالإعدادات', aiSettings);
+      tile(g, '🏠\nالرئيسية', () => { if (tab().url) { tab().url = ''; save(); } show(); });
+    } else {
+      aiLastText = r.text;
+      const ans = make(resCard, 'div', r.text);
+      ans.style.cssText = 'font-size:15px;color:#effcff;line-height:1.8;white-space:pre-wrap;direction:auto;word-break:break-word';
+
+      const div = make(resCard, 'div');
+      div.style.cssText = 'height:1px;background:#1d5962;margin:14px 0';
+
+      const g = make(resCard, 'div', '', 'grid');
+      tile(g, '📋\nنسخ الرد', () => { if (aiLastText) { copyTextAI(aiLastText); alert('تم نسخ الرد'); } });
+      tile(g, '🔄\nإعادة السؤال', () => aiSearch(query));
+      tile(g, '⚙️\nالإعدادات', aiSettings);
+    }
   }
 
   const summarize = () => aiPanel();
