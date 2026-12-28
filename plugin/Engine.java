@@ -453,7 +453,7 @@ public class Engine extends CordovaPlugin {
   static class Job {
     long id; String url, audioUrl, name, agent, referer, mime, uri, tag;
     boolean hls, ytJs;
-    int hlsDone, ytVDone, ytADone;
+    int hlsDone, ytVDone, ytADone, ytQ = 720;
     long hlsBytes;
     volatile long done, size = -1;
     volatile int status = 1, reason, turn;
@@ -478,7 +478,7 @@ public class Engine extends CordovaPlugin {
         x.agent = o.optString("agent", null); x.referer = o.optString("referer", null); x.mime = o.optString("mime", null);
         x.uri = o.optString("uri", null); x.tag = o.optString("tag", null); x.size = o.optLong("size", -1);
         x.hls = o.optBoolean("hls", false); x.hlsDone = o.optInt("hlsDone", 0); x.hlsBytes = o.optLong("hlsBytes", 0);
-        x.ytJs = o.optBoolean("ytJs", false);
+        x.ytJs = o.optBoolean("ytJs", false); x.ytQ = o.optInt("ytQ", 720);
         int st = o.getInt("status"); x.status = st == 8 || st == 16 ? st : 4; x.reason = o.optInt("reason");
         x.done = st == 8 ? x.size : (x.ytJs ? ytVPart(x).length() + ytAPart(x).length() : part(x).length());
         if (x.hls && st != 8) { x.status = 4; x.done = Math.max(0, part(x).length()); }
@@ -490,7 +490,7 @@ public class Engine extends CordovaPlugin {
   }
 
   private JSONObject json(Job x) throws JSONException {
-    return new JSONObject().put("id", x.id).put("url", x.url).put("audioUrl", x.audioUrl).put("name", x.name).put("agent", x.agent).put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag).put("hls", x.hls).put("hlsDone", x.hlsDone).put("hlsBytes", x.hlsBytes).put("ytJs", x.ytJs).put("size", x.size).put("done", x.done).put("status", x.status).put("reason", x.reason);
+    return new JSONObject().put("id", x.id).put("url", x.url).put("audioUrl", x.audioUrl).put("name", x.name).put("agent", x.agent).put("referer", x.referer).put("mime", x.mime).put("uri", x.uri).put("tag", x.tag).put("hls", x.hls).put("hlsDone", x.hlsDone).put("hlsBytes", x.hlsBytes).put("ytJs", x.ytJs).put("ytQ", x.ytQ).put("size", x.size).put("done", x.done).put("status", x.status).put("reason", x.reason);
   }
   private synchronized void saveJobs() { JSONArray list = new JSONArray(); try { for (Job x : jobs.values()) list.put(json(x)); } catch (JSONException ignored) {} store().edit().putString("jobs", list.toString()).apply(); }
 
@@ -531,11 +531,7 @@ public class Engine extends CordovaPlugin {
     if (url.startsWith("blob:")) { downloadBlob(source, url, mime); return; }
     if (!url.startsWith("http")) return;
     loadJobs();
-    if (isYtPage(url)) {
-      for (Job old : jobs.values()) if (old.url.equals(url) && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
-      Job y = new Job(); y.id = nextId.incrementAndGet(); y.url = url; y.name = "youtube_" + y.id + ".mp4"; y.mime = "video/mp4";
-      jobs.put(y.id, y); start(y); saveJobs(); return;
-    }
+    if (isDlpPage(url)) { startYt(url, isTtPage(url) ? 9999 : 720); return; }
     for (Job old : jobs.values()) if (old.url.equals(url) && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
     Job x = new Job(); x.id = nextId.incrementAndGet(); x.url = url; x.referer = referer; x.agent = agent != null ? agent : System.getProperty("http.agent"); x.hls = isHls(url);
     String hostLow = "";
@@ -736,6 +732,37 @@ public class Engine extends CordovaPlugin {
     cordova.getActivity().runOnUiThread(() -> w.evaluateJavascript(js, null));
   }
 
+  // quality: video height, or 0 for audio only
+  private void startYt(String url, int quality) {
+    loadJobs();
+    for (Job old : jobs.values()) if (old.url.equals(url) && old.ytQ == quality && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
+    Job y = new Job(); y.id = nextId.incrementAndGet(); y.url = url; y.ytQ = quality;
+    y.name = (isTtPage(url) ? "tiktok_" : "youtube_") + y.id + (quality == 0 ? ".m4a" : ".mp4"); y.mime = quality == 0 ? "audio/mp4" : "video/mp4";
+    jobs.put(y.id, y); start(y); saveJobs(); toast("بدأ التنزيل");
+  }
+
+  private void chooseYtQuality(String url) {
+    final String[] labels = {"فيديو 1080p", "فيديو 720p", "فيديو 480p", "فيديو 360p", "صوت فقط (M4A)"};
+    final int[] values = {1080, 720, 480, 360, 0};
+    new android.app.AlertDialog.Builder(cordova.getActivity()).setTitle("اختر الجودة")
+      .setItems(labels, (d, i) -> startYt(url, values[i])).setNegativeButton("إلغاء", null).show();
+  }
+
+  private static boolean isTtSite(String url) {
+    return url != null && url.matches("(?i)^https?://([a-z0-9-]+\\.)?tiktok\\.com(/.*)?$");
+  }
+
+  private static boolean isTtPage(String url) {
+    return isTtSite(url) && url.matches("(?i).*(/@[^/]+/(video|photo)/\\d+|//v[mt]\\.tiktok\\.com/.+|tiktok\\.com/t/.+).*");
+  }
+
+  private static boolean isDlpPage(String url) { return isYtPage(url) || isTtPage(url); }
+
+  private void chooseTt(String url) {
+    new android.app.AlertDialog.Builder(cordova.getActivity()).setTitle("تيك توك")
+      .setItems(new String[]{"فيديو", "صوت فقط (M4A)"}, (d, i) -> startYt(url, i == 0 ? 9999 : 0)).setNegativeButton("إلغاء", null).show();
+  }
+
   private static boolean isYtPage(String url) {
     if (url == null) return false;
     return url.matches("(?i)^https?://((www|m|music)\\.)?youtube\\.com/(watch\\?|shorts/|live/).*") || url.matches("(?i)^https?://youtu\\.be/.+");
@@ -763,7 +790,7 @@ public class Engine extends CordovaPlugin {
   }
 
   private void stopYt(Job x) {
-    if (isYtPage(x.url) && ytReady) com.yausername.youtubedl_android.YoutubeDL.getInstance().destroyProcessById("yt" + x.id);
+    if (isDlpPage(x.url) && ytReady) com.yausername.youtubedl_android.YoutubeDL.getInstance().destroyProcessById("yt" + x.id);
   }
 
   private void fetchYt(Job x, int turn) {
@@ -776,8 +803,16 @@ public class Engine extends CordovaPlugin {
         File dir = ytDir(x); dir.mkdirs();
         com.yausername.youtubedl_android.YoutubeDLRequest req = new com.yausername.youtubedl_android.YoutubeDLRequest(x.url);
         req.addOption("--no-playlist");
-        req.addOption("-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b");
-        req.addOption("--merge-output-format", "mp4");
+        if (x.ytQ == 0) {
+          req.addOption("-f", "ba[ext=m4a]/ba/b");
+          req.addOption("-x");
+          req.addOption("--audio-format", "m4a");
+        } else {
+          String h = "[height<=" + x.ytQ + "]";
+          req.addOption("-f", "bv*" + h + "[ext=mp4]+ba[ext=m4a]/b" + h + "[ext=mp4]/b" + h + "/b");
+          req.addOption("-S", "res,vcodec:h264");
+          req.addOption("--merge-output-format", "mp4");
+        }
         req.addOption("-o", dir.getAbsolutePath() + "/%(title).60B.%(ext)s");
         com.yausername.youtubedl_android.YoutubeDL.getInstance().execute(req, "yt" + x.id, (progress, eta, line) -> {
           long total = 0; File[] files = dir.listFiles();
@@ -787,22 +822,22 @@ public class Engine extends CordovaPlugin {
         });
         if (turn != x.turn) return;
         File result = null; File[] files = dir.listFiles();
-        if (files != null) for (File f : files) if (f.getName().endsWith(".mp4") && (result == null || f.length() > result.length())) result = f;
+        if (files != null) for (File f : files) if (f.getName().endsWith(x.ytQ == 0 ? ".m4a" : ".mp4") && (result == null || f.length() > result.length())) result = f;
         if (result == null) throw new IOException("no output file");
-        x.name = result.getName(); publish(x, result);
-        x.size = x.done = result.length(); x.status = 8; deleteYtDir(x); toast("اكتمل تنزيل " + x.name);
+        x.name = result.getName(); long len = result.length(); publish(x, result);
+        x.size = x.done = len; x.status = 8; deleteYtDir(x); toast("اكتمل تنزيل " + x.name);
       } catch (Exception e) {
         if (turn != x.turn) return;
         String msg = String.valueOf(e.getMessage());
         x.status = 16; x.reason = msg.contains("403") ? 403 : 1004;
-        toast("خطأ YouTube: " + msg.substring(Math.max(0, msg.length() - 200)));
+        toast("خطأ التنزيل: " + msg.substring(Math.max(0, msg.length() - 200)));
       }
       saveJobs();
     }
   }
 
   private void start(Job x) {
-    if (isYtPage(x.url)) { int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetchYt(x, turn)); return; }
+    if (isDlpPage(x.url)) { int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetchYt(x, turn)); return; }
     if (x.ytJs) {
       Tab t = tabs.get(current);
       runYtJs(x, t != null ? t.web : null);
@@ -1125,7 +1160,7 @@ public class Engine extends CordovaPlugin {
   }
 
   private void showVideoButton() {
-    Tab t = tabs.get(current); boolean yt = t != null && isYtPage(t.web.getUrl()); boolean on = visible && t != null && (yt || !t.videos.isEmpty());
+    Tab t = tabs.get(current); boolean yt = t != null && (isYtPage(t.web.getUrl()) || isTtSite(t.web.getUrl())); boolean on = visible && t != null && (yt || !t.videos.isEmpty());
     float d = cordova.getActivity().getResources().getDisplayMetrics().density;
     if (videoButton == null) {
       if (!on) return; videoButton = new android.widget.TextView(cordova.getActivity()); videoButton.setGravity(android.view.Gravity.CENTER);
@@ -1141,7 +1176,9 @@ public class Engine extends CordovaPlugin {
 
   private void chooseVideo() {
     Tab t = tabs.get(current); if (t == null || choosing) return;
-    if (isYtPage(t.web.getUrl())) { download(t.web.getUrl(), null, null, null, null); toast("بدأ التنزيل"); return; }
+    if (isYtPage(t.web.getUrl())) { chooseYtQuality(t.web.getUrl()); return; }
+    if (isTtPage(t.web.getUrl())) { chooseTt(t.web.getUrl()); return; }
+    if (isTtSite(t.web.getUrl())) { toast("دوس مشاركة ← نسخ الرابط، وبعدين التنزيلات ← تنزيل من رابط"); return; }
     List<String> urls; synchronized (t.videos) { urls = new ArrayList<>(t.videos.values()); }
     String page = t.web.getUrl(), title = t.web.getTitle(), agent = t.web.getSettings().getUserAgentString(); choosing = true;
     toast("جاري فحص الفيديو…");
