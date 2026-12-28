@@ -62,33 +62,36 @@ public class Engine extends CordovaPlugin {
     if (action.equals("obs")) { obsEnabled = a.getBoolean(0); cb.success(); return true; }
     if (action.equals("protect")) { enabled = a.getBoolean(0); Set<String> s = new HashSet<>(); JSONArray h = a.getJSONArray(1); for (int i = 0; i < h.length(); i++) s.add(h.getString(i)); off = s; cb.success(); return true; }
 
-    // ===== AI API proxy: يتخطى CORS ويُنفّذ الطلب من الطبقة الأصلية =====
+    // ===== AI API proxy: يدعم GET/POST ويتخطى CORS =====
     if (action.equals("aipost")) {
-      final String url, body;
+      final String url, body, method;
       final JSONObject headersObj;
       try {
         JSONObject req = new JSONObject(a.getString(0));
         url = req.getString("url");
         body = req.optString("body", "");
+        method = req.optString("method", "POST").toUpperCase(Locale.US);
         headersObj = req.optJSONObject("headers");
       } catch (JSONException e) { cb.error(e.getMessage()); return true; }
       cordova.getThreadPool().execute(() -> {
         HttpURLConnection c = null;
         try {
           c = (HttpURLConnection) new URL(url).openConnection();
-          c.setRequestMethod("POST");
+          c.setRequestMethod(method);
           c.setConnectTimeout(30000);
           c.setReadTimeout(120000);
-          c.setDoOutput(true);
-          c.setRequestProperty("Content-Type", "application/json");
           c.setRequestProperty("Accept", "application/json");
           if (headersObj != null) {
             java.util.Iterator<String> it = headersObj.keys();
             while (it.hasNext()) { String k = it.next(); c.setRequestProperty(k, headersObj.optString(k)); }
           }
-          byte[] data = body.getBytes("UTF-8");
-          c.setRequestProperty("Content-Length", String.valueOf(data.length));
-          try (OutputStream out = c.getOutputStream()) { out.write(data); }
+          if (!"GET".equals(method) && !body.isEmpty()) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            byte[] data = body.getBytes("UTF-8");
+            c.setRequestProperty("Content-Length", String.valueOf(data.length));
+            try (OutputStream out = c.getOutputStream()) { out.write(data); }
+          }
           int code = c.getResponseCode();
           InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
           ByteArrayOutputStream resp = new ByteArrayOutputStream();
