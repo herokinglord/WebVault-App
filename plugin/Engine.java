@@ -61,6 +61,56 @@ public class Engine extends CordovaPlugin {
     if (action.equals("update")) { JSONArray urls = a.getJSONArray(0); cordova.getThreadPool().execute(() -> update(urls, cb)); return true; }
     if (action.equals("obs")) { obsEnabled = a.getBoolean(0); cb.success(); return true; }
     if (action.equals("protect")) { enabled = a.getBoolean(0); Set<String> s = new HashSet<>(); JSONArray h = a.getJSONArray(1); for (int i = 0; i < h.length(); i++) s.add(h.getString(i)); off = s; cb.success(); return true; }
+
+    // ===== AI API proxy: يتخطى CORS ويُنفّذ الطلب من الطبقة الأصلية =====
+    if (action.equals("aipost")) {
+      final String url, body;
+      final JSONObject headersObj;
+      try {
+        JSONObject req = new JSONObject(a.getString(0));
+        url = req.getString("url");
+        body = req.optString("body", "");
+        headersObj = req.optJSONObject("headers");
+      } catch (JSONException e) { cb.error(e.getMessage()); return true; }
+      cordova.getThreadPool().execute(() -> {
+        HttpURLConnection c = null;
+        try {
+          c = (HttpURLConnection) new URL(url).openConnection();
+          c.setRequestMethod("POST");
+          c.setConnectTimeout(30000);
+          c.setReadTimeout(120000);
+          c.setDoOutput(true);
+          c.setRequestProperty("Content-Type", "application/json");
+          c.setRequestProperty("Accept", "application/json");
+          if (headersObj != null) {
+            java.util.Iterator<String> it = headersObj.keys();
+            while (it.hasNext()) { String k = it.next(); c.setRequestProperty(k, headersObj.optString(k)); }
+          }
+          byte[] data = body.getBytes("UTF-8");
+          c.setRequestProperty("Content-Length", String.valueOf(data.length));
+          try (OutputStream out = c.getOutputStream()) { out.write(data); }
+          int code = c.getResponseCode();
+          InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+          ByteArrayOutputStream resp = new ByteArrayOutputStream();
+          if (in != null) {
+            try (InputStream s = in) {
+              byte[] buf = new byte[8192];
+              for (int n; (n = s.read(buf)) > 0; ) resp.write(buf, 0, n);
+            }
+          }
+          JSONObject result = new JSONObject();
+          result.put("status", code);
+          result.put("body", resp.toString("UTF-8"));
+          cb.success(result);
+        } catch (Exception e) {
+          cb.error(String.valueOf(e.getMessage()));
+        } finally {
+          if (c != null) c.disconnect();
+        }
+      });
+      return true;
+    }
+
     if (action.startsWith("dl") || action.equals("downloads")) { cordova.getThreadPool().execute(() -> { try { downloadAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     cordova.getActivity().runOnUiThread(() -> { try { ui(action, a); cb.success(); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } });
     return true;
