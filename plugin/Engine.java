@@ -310,6 +310,28 @@ public class Engine extends CordovaPlugin {
     CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
     w.addJavascriptInterface(new Bridge(), "WVaultBridge");
 
+    // سحب لأسفل من أعلى الصفحة لتحديثها
+    final float[] pull = {0, 0, 0}; // x, y, armed
+    final float dp = cordova.getActivity().getResources().getDisplayMetrics().density;
+    w.setOnTouchListener((v, e) -> {
+      switch (e.getActionMasked()) {
+        case android.view.MotionEvent.ACTION_DOWN:
+          pull[0] = e.getX(); pull[1] = e.getY();
+          pull[2] = w.getScrollY() == 0 && e.getY() < w.getHeight() * 0.3f ? 1 : 0;
+          break;
+        case android.view.MotionEvent.ACTION_POINTER_DOWN:
+        case android.view.MotionEvent.ACTION_CANCEL:
+          pull[2] = 0;
+          break;
+        case android.view.MotionEvent.ACTION_UP:
+          float dx = Math.abs(e.getX() - pull[0]), dy = e.getY() - pull[1];
+          if (pull[2] == 1 && w.getScrollY() == 0 && dy > 140 * dp && dy > dx * 2) { toast("جاري التحديث…"); w.reload(); }
+          pull[2] = 0;
+          break;
+      }
+      return false;
+    });
+
     w.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
         String path = r.getUrl().getPath(), from = r.getUrl().getHost(), full = r.getUrl().toString();
