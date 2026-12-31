@@ -87,6 +87,19 @@ document.addEventListener('deviceready', () => {
   });
 
   let folder = '';
+  // قفل عرض مجلد +18 (بيفضل مفتوح لحد ما التطبيق يتقفل)
+  let unlocked = false;
+  const locked = () => !!S.pin && !unlocked;
+  const unlock = () => {
+    if (!locked()) return true;
+    if (prompt('الرقم السري') === S.pin) return (unlocked = true);
+    alert('رقم غلط'); return false;
+  };
+  const setPin = () => {
+    if (!unlock()) return;
+    const p = prompt('رقم سري جديد (سيبه فاضي لإلغاء القفل)'); if (p === null) return;
+    S.pin = p.trim(); unlocked = false; folder = ''; save(); show();
+  };
   css.textContent += '.grid button.site{background:none;padding:4px 0;display:flex;flex-direction:column;align-items:center;gap:6px}.dot{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:700;overflow:hidden}.label{font-size:14px;line-height:1.3;width:100%;overflow-wrap:anywhere}header input,.card>input{width:100%}.card>input,.card>.grid{margin-bottom:8px}';
   const color = name => 'hsl(' + [...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0) + ' 55% 38%)';
   const normUrl = u => { try { const x = new URL(u); return x.host.toLowerCase() + x.pathname.replace(/\/+$/, '') + x.search; } catch (e) { return u.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, ''); } };
@@ -113,12 +126,13 @@ document.addEventListener('deviceready', () => {
       const q = search.value.trim().toLowerCase();
       if (folder && !q) tile(grid, '← رجوع', () => { folder = ''; show(); });
       if (!folder && !q) (S.folders || []).forEach(x => tile(grid, '📁 ' + x, () => {
+        if (x === '+18' && !unlock()) return;
         if (!editing) { folder = x; return show(); }
         if (!confirm('حذف المجلد؟ المواقع اللي فيه هتفضل')) return;
         S.favs.forEach(f => { if (f.folder === x) f.folder = ''; });
         S.folders = S.folders.filter(y => y !== x); save(); show();
       }));
-      S.favs.filter(f => q ? (f.name + f.url).toLowerCase().includes(q) : (f.folder || '') === folder).forEach(f => {
+      S.favs.filter(f => !(locked() && f.folder === '+18')).filter(f => q ? (f.name + f.url).toLowerCase().includes(q) : (f.folder || '') === folder).forEach(f => {
         const b = make(grid, 'button', '', 'site');
         const dot = make(b, 'span', '', 'dot'); dot.style.background = color(f.name);
         const letter = editing ? '✎' : [...f.name][0].toUpperCase();
@@ -288,6 +302,7 @@ document.addEventListener('deviceready', () => {
   actions.menu = () => { menuEng(); [...$('page').querySelectorAll('button')].filter(b => b.textContent.startsWith('محرك البحث')).forEach(b => b.parentElement.remove()); row(['🔍 محرك البحث: ' + (engine() === 'AI' ? '🤖 AI' : engine()), chooseEngine]); };
 
   theme.textContent += '#engine{position:relative;min-width:38px;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid #2b6672;background:#12303a;font-weight:700}#engine select{position:absolute;inset:0;width:100%;opacity:0}';
+  theme.textContent += '#engine{min-width:72px;padding:0 8px;border-radius:22px;border-color:#19d6d0;font-size:13px;white-space:nowrap}';
   const box = document.createElement('span'); box.id = 'engine';
   const letter = make(box, 'span'); const select = make(box, 'select');
   const aiOpt = make(select, 'option', '🤖 AI'); aiOpt.value = 'AI';
@@ -296,7 +311,7 @@ document.addEventListener('deviceready', () => {
   select.onchange = () => { S.engine = select.value; save(); sync(); const text = $('address').value.trim(); if (text && text !== tab().url) open(text); };
   function sync() {
     select.value = engine();
-    letter.textContent = (engineShort[engine()] || engine().slice(0, 2)) + '▾';
+    letter.textContent = '🔍 ' + (engine() === 'AI' ? 'AI' : engineShort[engine()] || engine().slice(0, 2)) + ' ▾';
     const addr = $('address');
     if (addr) addr.placeholder = engine() === 'AI' ? 'اسأل الذكاء الاصطناعي…' : 'ابحث أو اكتب رابط…';
     document.querySelectorAll('.line').forEach(l => { if (l.firstChild.textContent === 'قواعد الحجب') l.lastChild.textContent = rules.toLocaleString('en-GB'); });
@@ -354,17 +369,35 @@ document.addEventListener('deviceready', () => {
   }
 
   const exportData = () => {
-    const data = JSON.stringify({favs:S.favs,folders:S.folders,engine:S.engine,noImg:!!S.noImg,on:S.on,off:S.off,total:S.total,obs:obsOn(),aiProvider:S.aiProvider,aiKeys:S.aiKeys,geminiModel:S.geminiModel}, null, 2);
+    if (!unlock()) return;
+    const data = JSON.stringify({favs:S.favs,folders:S.folders,engine:S.engine,noImg:!!S.noImg,on:S.on,off:S.off,total:S.total,obs:obsOn(),aiProvider:S.aiProvider,geminiModel:S.geminiModel}, null, 2);
     panel(); row(['العودة', show]); const card = make($('page'), 'div', '', 'card'); make(card, 'h3', 'تصدير البيانات');
     const ta = make(card, 'textarea'); ta.value = data; ta.style.cssText = 'width:100%;height:220px;background:#09232c;color:#fff;border:1px solid #286b77;border-radius:14px;padding:10px;direction:ltr;font-size:12px';
     row(['نسخ إلى الحافظة', () => { ta.select(); ta.setSelectionRange(0, ta.value.length); try { document.execCommand('copy'); alert('تم النسخ'); } catch (e) { alert('حدد النص وانسخه يدوياً'); } }]);
     row(['حفظ كملف JSON', () => call('dlstart', 'data:application/json;charset=utf-8,' + encodeURIComponent(data))]);
   };
   const importData = () => {
-    const s = prompt('الصق بيانات JSON هنا'); if (!s) return;
+    const f = document.createElement('input'); f.type = 'file'; f.hidden = true;
+    document.body.append(f);
+    f.onchange = async () => {
+      const file = f.files[0]; f.remove(); if (!file) return;
+      try { applyImport(await file.text()); } catch (e) { alert('تعذر قراءة الملف'); }
+    };
+    f.click();
+  };
+  const applyImport = s => {
     try {
       const o = JSON.parse(s);
-      if (Array.isArray(o.favs)) S.favs = o.favs; if (Array.isArray(o.folders)) S.folders = o.folders;
+      const favs = Array.isArray(o.favs) ? o.favs.filter(f => f && typeof f.url === 'string' && typeof f.name === 'string') : null;
+      const folders = Array.isArray(o.folders) ? o.folders : [];
+      if (favs) {
+        if (!confirm('الملف فيه ' + favs.length + ' موقع. تكمل الاستيراد؟')) return;
+        if (confirm('موافق = دمج مع المفضلة الحالية\nإلغاء = استبدالها')) {
+          const have = new Set(S.favs.map(f => f.url));
+          favs.forEach(f => { if (!have.has(f.url)) { have.add(f.url); S.favs.push(f); } });
+          S.folders = [...new Set([...S.folders, ...folders])];
+        } else { S.favs = favs; S.folders = folders; }
+      }
       if (typeof o.engine === 'string') S.engine = o.engine; if (typeof o.noImg === 'boolean') S.noImg = o.noImg;
       if (typeof o.on === 'boolean') S.on = o.on; if (Array.isArray(o.off)) S.off = o.off;
       if (typeof o.total === 'number') S.total = o.total; if (typeof o.obs === 'boolean') S.obs = o.obs;
@@ -693,8 +726,8 @@ document.addEventListener('deviceready', () => {
   // ===== توصيات وبحث بالذكاء الاصطناعي =====
   // عناوين الصفحات بدون الباراميترات (ممكن يكون فيها token)
   const aiItems = () => [
-    ...S.favs.map(f => ({name: f.name, url: f.url})),
-    ...hist.filter(x => /^https?:/i.test(x.url)).map(x => ({name: '', url: x.url}))
+    ...S.favs.filter(f => f.folder !== '+18').map(f => ({name: f.name, url: f.url})),
+    ...hist.filter(x => /^https?:/i.test(x.url) && !S.favs.some(f => f.folder === '+18' && x.url.startsWith(f.url))).map(x => ({name: '', url: x.url}))
   ].slice(0, 60);
   const safeText = x => (x.name + ' ' + x.url.split(/[?#]/)[0]).trim().slice(0, 120);
 
@@ -746,6 +779,7 @@ document.addEventListener('deviceready', () => {
     row(['✨ بحث وتوصيات', smartPanel]);
     row(['⚙️ إعدادات AI', aiSettings]);
     row(['🔒 مركز الخصوصية', privacy]);
+    row(['🔑 قفل مجلد +18', setPin]);
     row(['📤 تصدير البيانات', exportData]);
     row(['📥 استيراد البيانات', importData]);
   };
@@ -776,7 +810,18 @@ document.addEventListener('deviceready', () => {
   shield();
 
   const aiBtn = $('ai');
-  if (aiBtn) { aiBtn.onclick = aiPanel; aiBtn.textContent = '🤖'; }
+  if (aiBtn) aiBtn.style.display = 'none'; // الذكاء الاصطناعي لسه موجود في القائمة
+
+  // زر الحماية: أخضر وهو "محمي"، وعادي وهو "متوقف"
+  const sh = $('shield');
+  const paintShield = () => {
+    const on = sh.textContent.startsWith('محمي');
+    sh.style.background = on ? '#0a7d3b' : '';
+    sh.style.borderColor = on ? '#2ee678' : '';
+    sh.style.color = on ? '#fff' : '';
+  };
+  new MutationObserver(paintShield).observe(sh, {childList: true, characterData: true, subtree: true});
+  paintShield();
 
   if (!tab().url) show();
 });
