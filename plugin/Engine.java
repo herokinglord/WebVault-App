@@ -118,7 +118,7 @@ public class Engine extends CordovaPlugin {
     + "if(el.matches('nav,header,footer')||el.querySelector('nav,header,footer'))return;"
     + "var txt=(el.innerText||'')+' ';"
     + "var hasAd=!!el.querySelector('a[href*=\"1xbet\"],a[href*=\"bet\"],img[src*=\"1xbet\"],iframe[src*=\"bet\"]');"
-    + "if(KEY.test(txt)||hasAd||r.height>window.innerHeight*0.3)el.style.setProperty('display','none','important');});"
+    + "if(KEY.test(txt)||hasAd)el.style.setProperty('display','none','important');});"
     + "}catch(e){}}"
     + "function run(){hideAds();}"
     + "try{var mo=new MutationObserver(function(){requestAnimationFrame(run);});mo.observe(document.documentElement,{childList:true,subtree:true,attributes:true});}catch(e){}"
@@ -285,7 +285,7 @@ public class Engine extends CordovaPlugin {
       case "images": noImages = a.getBoolean(0); for (Tab x : tabs.values()) x.web.getSettings().setBlockNetworkImage(noImages); break;
       case "close": Tab c = tabs.remove(a.getInt(0)); if (c != null) { ((ViewGroup) c.web.getParent()).removeView(c.web); c.web.destroy(); } break;
       case "clear":
-        try { CookieManager cm = CookieManager.getInstance(); cm.removeAllCookies(null); cm.removeSessionCookies(null); cm.flush(); WebStorage.getInstance().deleteAllData(); WebViewDatabase db = WebViewDatabase.getInstance(cordova.getActivity()); db.clearFormData(); db.clearHttpAuthUsernamePassword(); db.clearUsernamePassword(); } catch (Exception ignored) {}
+        try { CookieManager cm = CookieManager.getInstance(); cm.removeAllCookies(null); cm.removeSessionCookies(null); cm.flush(); WebStorage.getInstance().deleteAllData(); WebViewDatabase db = WebViewDatabase.getInstance(cordova.getActivity()); db.clearFormData(); db.clearHttpAuthUsernamePassword(); db.clearUsernamePassword(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
         for (Tab x : tabs.values()) { x.web.clearCache(true); x.web.clearHistory(); x.web.clearFormData(); x.web.clearSslPreferences(); }
         break;
     }
@@ -436,7 +436,7 @@ public class Engine extends CordovaPlugin {
                 if (isNew) showVideoButton();
               }
             }
-          } catch (Exception ignored) {}
+          } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
           res.confirm(""); return true;
         }
         return false;
@@ -526,7 +526,7 @@ public class Engine extends CordovaPlugin {
       cordova.getActivity().runOnUiThread(() -> {
         try {
           Uri uri = Uri.parse(x.uri);
-          if (android.os.Build.VERSION.SDK_INT >= 24 && "file".equals(uri.getScheme())) { try { StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build()); } catch (Exception ignored) {} }
+          if (android.os.Build.VERSION.SDK_INT >= 24 && "file".equals(uri.getScheme())) { try { StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build()); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } }
           android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
           i.setDataAndType(uri, x.mime != null ? x.mime : "*/*");
           i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -535,7 +535,7 @@ public class Engine extends CordovaPlugin {
       });
     } else if (action.equals("dlpause") && x.status < 4) { x.turn++; x.status = 4; stopYt(x); }
     else if (action.equals("dlresume") && x.status != 8) { start(x); }
-    else if (action.equals("dlremove")) { x.turn++; stopYt(x); deleteYtDir(x); jobs.remove(x.id); part(x).delete(); ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) {} }
+    else if (action.equals("dlremove")) { x.turn++; stopYt(x); deleteYtDir(x); jobs.remove(x.id); part(x).delete(); ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); if (x.uri != null) try { cordova.getActivity().getContentResolver().delete(Uri.parse(x.uri), null, null); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } }
     saveJobs(); cb.success();
   }
 
@@ -557,7 +557,7 @@ public class Engine extends CordovaPlugin {
     for (Job old : jobs.values()) if (old.url.equals(url) && old.status != 8 && old.status != 16) { toast("الرابط ده بيتنزل بالفعل"); return; }
     Job x = new Job(); x.id = nextId.incrementAndGet(); x.url = url; x.referer = referer; x.agent = agent != null ? agent : System.getProperty("http.agent"); x.hls = isHls(url);
     String hostLow = "";
-    try { hostLow = Uri.parse(url).getHost(); } catch (Exception ignored) {}
+    try { hostLow = Uri.parse(url).getHost(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
     hostLow = hostLow == null ? "" : hostLow.toLowerCase(Locale.US);
     boolean yt = hostLow.contains("googlevideo.com");
     boolean tt = hostLow.contains("tiktok") || hostLow.contains("byteoversea") || hostLow.contains("musical.ly") || hostLow.contains("ibytedtos") || hostLow.contains("tiktokcdn") || hostLow.contains("tiktokv");
@@ -660,7 +660,7 @@ public class Engine extends CordovaPlugin {
           else { x.done = len; x.size = len; publish(x, f); x.status = 8; toast("اكتمل تنزيل " + x.name); }
           saveJobs();
         }
-      } catch (Exception e) { try { FileOutputStream o = streams.remove(id); if (o != null) o.close(); } catch (Exception ignored) {} x.status = 16; x.reason = 1004; saveJobs(); }
+      } catch (Exception e) { try { FileOutputStream o = streams.remove(id); if (o != null) o.close(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } x.status = 16; x.reason = 1004; saveJobs(); }
     }
 
     @android.webkit.JavascriptInterface public void ytChunk(long id, int kind, String b64, boolean last, long total) {
@@ -722,7 +722,7 @@ public class Engine extends CordovaPlugin {
       } catch (Exception e) {
         x.status = 16; x.reason = String.valueOf(e.getMessage()).contains("403") ? 403 : 1004;
       } finally {
-        try { ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); } catch (Exception ignored) {}
+        try { ytVPart(x).delete(); ytAPart(x).delete(); ytOut(x).delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
         saveJobs();
       }
     });
@@ -799,7 +799,7 @@ public class Engine extends CordovaPlugin {
     android.content.Context app = cordova.getActivity().getApplicationContext();
     com.yausername.youtubedl_android.YoutubeDL.getInstance().init(app);
     com.yausername.ffmpeg.FFmpeg.getInstance().init(app);
-    try { com.yausername.youtubedl_android.YoutubeDL.getInstance().updateYoutubeDL(app, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel._NIGHTLY); } catch (Exception ignored) {}
+    try { com.yausername.youtubedl_android.YoutubeDL.getInstance().updateYoutubeDL(app, com.yausername.youtubedl_android.YoutubeDL.UpdateChannel._NIGHTLY); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
     ytReady = true;
   } }
 
@@ -915,7 +915,7 @@ public class Engine extends CordovaPlugin {
         String msg = String.valueOf(e.getMessage());
         if (x.reason == 0) x.reason = msg.contains("ENOSPC") ? 1006 : (msg.contains("403") ? 403 : 1004);
         x.status = 16;
-        try { if (file.length() == 0) file.delete(); } catch (Exception ignored) {}
+        try { if (file.length() == 0) file.delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
       } finally { if (c != null) c.disconnect(); }
       saveJobs();
     }
@@ -964,7 +964,7 @@ public class Engine extends CordovaPlugin {
       if (vs <= 0 || vfile.length() <= 0) throw new IOException("empty video");
       x.done = vs; saveJobs();
       long as = 0;
-      try { as = downloadToFile(x.audioUrl, afile, x, turn); } catch (Exception ignored) {}
+      try { as = downloadToFile(x.audioUrl, afile, x, turn); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
       if (turn != x.turn) return;
       boolean ok = false;
       if (as > 0 && afile.length() > 0) ok = muxAV(vfile, afile, out);
@@ -980,12 +980,12 @@ public class Engine extends CordovaPlugin {
       }
       x.status = 8;
       if (ok) toast("اكتمل تنزيل " + x.name);
-      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) {}
+      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
     } catch (Exception e) {
       if (turn != x.turn) return;
       x.reason = String.valueOf(e.getMessage()).contains("403") ? 403 : 1004;
       x.status = 16;
-      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) {}
+      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
     }
     saveJobs();
   }
@@ -1018,9 +1018,9 @@ public class Engine extends CordovaPlugin {
       }
       mx.stop(); mx.release(); mx = null; vEx.release(); aEx.release(); return true;
     } catch (Exception e) {
-      try { if (mx != null) mx.release(); } catch (Exception ignored) {}
-      try { vEx.release(); } catch (Exception ignored) {}
-      try { aEx.release(); } catch (Exception ignored) {}
+      try { if (mx != null) mx.release(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
+      try { vEx.release(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
+      try { aEx.release(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
       return false;
     }
   }
@@ -1088,7 +1088,7 @@ public class Engine extends CordovaPlugin {
         mx.writeSampleData(out, buf, info); ex.advance();
       }
       mx.stop(); mx.release(); mx = null; ex.release(); return true;
-    } catch (Exception e) { try { if (mx != null) mx.release(); } catch (Exception ignored) {} try { ex.release(); } catch (Exception ignored) {} return false; }
+    } catch (Exception e) { try { if (mx != null) mx.release(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } try { ex.release(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } return false; }
   }
 
   private void fetchHls(Job x, int turn) {
@@ -1102,7 +1102,7 @@ public class Engine extends CordovaPlugin {
         String[] lines = text.split("\\r?\\n"); long best = -1; String pick = null;
         for (int i = 0; i < lines.length; i++) {
           String l = lines[i].trim(); if (!l.startsWith("#EXT-X-STREAM-INF")) continue;
-          long bw = 0; String b = attr(l, "BANDWIDTH"); try { if (b != null) bw = Long.parseLong(b); } catch (Exception ignored) {}
+          long bw = 0; String b = attr(l, "BANDWIDTH"); try { if (b != null) bw = Long.parseLong(b); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
           for (int j = i + 1; j < lines.length; j++) { String u = lines[j].trim(); if (u.isEmpty() || u.startsWith("#")) continue; if (bw > best) { best = bw; pick = u; } break; }
         }
         if (pick == null) throw new IOException("no variant"); base = resolve(x.url, pick); text = getText(base, x);
@@ -1113,7 +1113,7 @@ public class Engine extends CordovaPlugin {
       List<Seg> segs = new ArrayList<>(); String keyUri = null, ivHex = null, mapUri = null; long seq = 0, pendStart = -1, pendLen = -1;
       for (String raw : text.split("\\r?\\n")) {
         String l = raw.trim(); if (l.isEmpty()) continue;
-        if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) { try { seq = Long.parseLong(l.substring(l.indexOf(':') + 1).trim()); } catch (Exception ignored) {} }
+        if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) { try { seq = Long.parseLong(l.substring(l.indexOf(':') + 1).trim()); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } }
         else if (l.startsWith("#EXT-X-KEY:")) {
           String m = attr(l, "METHOD");
           if (m == null || m.equalsIgnoreCase("NONE")) { keyUri = null; ivHex = null; }
@@ -1122,7 +1122,7 @@ public class Engine extends CordovaPlugin {
         } else if (l.startsWith("#EXT-X-MAP:")) { mapUri = resolve(base, attr(l, "URI")); }
         else if (l.startsWith("#EXT-X-BYTERANGE:")) {
           String r = l.substring(l.indexOf(':') + 1).trim(); int at = r.indexOf('@');
-          try { pendLen = Long.parseLong((at < 0 ? r : r.substring(0, at)).trim()); pendStart = at < 0 ? -1 : Long.parseLong(r.substring(at + 1).trim()); } catch (Exception ignored) {}
+          try { pendLen = Long.parseLong((at < 0 ? r : r.substring(0, at)).trim()); pendStart = at < 0 ? -1 : Long.parseLong(r.substring(at + 1).trim()); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
         } else if (!l.startsWith("#")) {
           Seg s = new Seg(); s.url = resolve(base, l); s.start = pendStart; s.len = pendLen; s.keyUri = keyUri; s.ivHex = ivHex;
           if (pendStart < 0 && pendLen > 0 && !segs.isEmpty()) { Seg prev = segs.get(segs.size() - 1); s.start = prev.start + prev.len; }
@@ -1148,7 +1148,7 @@ public class Engine extends CordovaPlugin {
       File outFile = file;
       if (x.name.toLowerCase(Locale.US).endsWith(".ts")) {
         File mp4 = new File(file.getParentFile(), x.id + ".mp4");
-        if (remux(file, mp4)) { try { file.delete(); } catch (Exception ignored) {} outFile = mp4; x.name = x.name.replaceAll("(?i)\\.ts$", ".mp4"); x.mime = "video/mp4"; }
+        if (remux(file, mp4)) { try { file.delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } outFile = mp4; x.name = x.name.replaceAll("(?i)\\.ts$", ".mp4"); x.mime = "video/mp4"; }
       }
       publish(x, outFile); x.size = x.done; x.status = 8; x.hlsDone = 0; x.hlsBytes = 0; toast("اكتمل تنزيل " + x.name);
     } catch (Exception e) { if (turn != x.turn) return; x.reason = 1004; x.status = 16; }
@@ -1164,7 +1164,7 @@ public class Engine extends CordovaPlugin {
         try (InputStream in = new FileInputStream(file); OutputStream out = new FileOutputStream(dest)) { byte[] buf = new byte[65536]; for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n); }
         if (dest.length() <= 0) { dest.delete(); throw new IOException("empty"); }
         x.uri = Uri.fromFile(dest).toString();
-        try { android.media.MediaScannerConnection.scanFile(cordova.getActivity(), new String[]{dest.getAbsolutePath()}, new String[]{x.mime}, null); } catch (Exception ignored) {}
+        try { android.media.MediaScannerConnection.scanFile(cordova.getActivity(), new String[]{dest.getAbsolutePath()}, new String[]{x.mime}, null); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
         file.delete(); return;
       } catch (Exception e) {
         File fb = new File(file.getParentFile(), x.name);
@@ -1213,7 +1213,7 @@ public class Engine extends CordovaPlugin {
       long[] sizes = new long[urls.size()]; Arrays.fill(sizes, -1);
       try {
         List<java.util.concurrent.Future<Long>> results = cordova.getThreadPool().invokeAll(checks, 8, java.util.concurrent.TimeUnit.SECONDS);
-        for (int i = 0; i < sizes.length; i++) try { sizes[i] = results.get(i).get(); } catch (Exception ignored) {}
+        for (int i = 0; i < sizes.length; i++) try { sizes[i] = results.get(i).get(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
       } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
       List<String> found = new ArrayList<>(), names = new ArrayList<>(), audios = new ArrayList<>();
       Set<String> seenUrl = new HashSet<>();
@@ -1301,7 +1301,7 @@ public class Engine extends CordovaPlugin {
         long cl = c.getContentLengthLong();
         if (cl > 0) return cl;
       }
-    } catch (Exception ignored) {} finally { if (c != null) c.disconnect(); }
+    } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } finally { if (c != null) c.disconnect(); }
     return -1;
   }
 
@@ -1386,7 +1386,7 @@ public class Engine extends CordovaPlugin {
   private static String decode(String name) { try { return URLDecoder.decode(name.replaceAll("\\.txt$", ""), "UTF-8"); } catch (Exception e) { return name; } }
 
   @Override public void onDestroy() {
-    try { for (Tab t : tabs.values()) { try { ((ViewGroup) t.web.getParent()).removeView(t.web); t.web.destroy(); } catch (Exception ignored) {} } tabs.clear(); for (Job x : jobs.values()) x.turn++; saveJobs(); } catch (Exception ignored) {}
+    try { for (Tab t : tabs.values()) { try { ((ViewGroup) t.web.getParent()).removeView(t.web); t.web.destroy(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); } } tabs.clear(); for (Job x : jobs.values()) x.turn++; saveJobs(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
     super.onDestroy();
   }
 }
