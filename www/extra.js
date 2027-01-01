@@ -87,6 +87,8 @@ document.addEventListener('deviceready', () => {
   });
 
   let folder = '';
+  document.addEventListener('click', e => { if (e.target.closest('[data-do=home]')) folder = ''; }, true);
+  const iconCache = {};
   // قفل عرض مجلد +18 (بيفضل مفتوح لحد ما التطبيق يتقفل)
   let unlocked = false;
   const locked = () => !!S.pin && !unlocked;
@@ -118,13 +120,13 @@ document.addEventListener('deviceready', () => {
 
   function drawFavs() {
     const card = make($('page'), 'div', '', 'card');
-    make(card, 'h3', folder ? '📁 ' + folder : 'مواقعك المفضلة');
+    const title = make(card, 'h3', folder ? '📁 ' + folder + '  ←' : 'مواقعك المفضلة');
+    if (folder) title.onclick = () => { folder = ''; show(); };
     const search = make(card, 'input'); search.placeholder = 'ابحث في المفضلة'; search.dir = 'auto';
     const grid = make(card, 'div', '', 'grid'); let editing = false;
     const fill = () => {
       grid.textContent = '';
       const q = search.value.trim().toLowerCase();
-      if (folder && !q) tile(grid, '← رجوع', () => { folder = ''; show(); });
       if (!folder && !q) (S.folders || []).forEach(x => tile(grid, '📁 ' + x, () => {
         if (x === '+18' && !unlock()) return;
         if (!editing) { folder = x; return show(); }
@@ -139,24 +141,17 @@ document.addEventListener('deviceready', () => {
         if (editing) dot.textContent = letter;
         else {
           let origin = ''; try { origin = new URL(f.url).origin; } catch (e) {}
+          dot.textContent = letter;
           if (origin) {
-            const img = new Image();
-            img.onload = () => { dot.textContent = ''; img.style.cssText = 'width:100%;height:100%;object-fit:cover'; dot.append(img); };
-            img.onerror = () => { dot.textContent = letter; };
-            img.src = origin + '/favicon.ico';
-          } else dot.textContent = letter;
+            const put = src => { const img = new Image(); img.onload = () => { dot.textContent = ''; img.style.cssText = 'width:100%;height:100%;object-fit:cover'; dot.append(img); }; img.src = src; };
+            if (iconCache[origin]) put(iconCache[origin]);
+            else call('flticon', origin).then(src => put(iconCache[origin] = src)).catch(() => {});
+          }
         }
         make(b, 'span', f.name, 'label').dir = 'auto';
         b.onclick = () => editing ? editSite(f) : open(f.url);
       });
       if (q) return;
-      tile(grid, '+ موقع', () => {
-        let u = (prompt('رابط الموقع') || '').trim(); if (!u) return;
-        if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
-        if (S.favs.some(f => normUrl(f.url) === normUrl(u))) return alert('الموقع محفوظ بالفعل');
-        const name = (prompt('اكتب اسم للموقع') || '').trim();
-        if (name) { S.favs.push({name: name, url: u, folder: folder}); save(); show(); }
-      });
       if (!folder) tile(grid, '+ مجلد', () => {
         const n = (prompt('اسم المجلد') || '').trim();
         if (n && !(S.folders || []).includes(n)) { S.folders = [...(S.folders || []), n]; save(); show(); }
@@ -783,6 +778,75 @@ document.addEventListener('deviceready', () => {
     row(['📤 تصدير البيانات', exportData]);
     row(['📥 استيراد البيانات', importData]);
   };
+
+  // ========== لوحة تحكم الفلاتر ==========
+  const presets = {
+    'EasyList': 'https://easylist.to/easylist/easylist.txt',
+    'EasyPrivacy': 'https://easylist.to/easylist/easyprivacy.txt',
+    'AdGuard Base': 'https://filters.adtidy.org/extension/ublock/filters/2.txt',
+    'uBlock filters': 'https://ublockorigin.github.io/uAssets/filters/filters.txt',
+    'StevenBlack hosts': 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts'
+  };
+  const listName = u => Object.keys(presets).find(k => presets[k] === u) || u.split('/').slice(-2).join('/');
+
+  async function filterPanel() {
+    panel(); row(['العودة', show]);
+    const box = make($('page'), 'div');
+    const button = (p, text, fn) => { const b = make(p, 'button', text); b.onclick = fn; return b; };
+    const run = async (action, ...args) => {
+      if (box.dataset.busy) return;
+      box.dataset.busy = '1'; const wait = make(box, 'div', '⏳ جاري التنفيذ…', 'card'); box.prepend(wait);
+      try { draw(await call(action, ...args)); }
+      catch (e) { alert('فشل: ' + e); wait.remove(); }
+      delete box.dataset.busy;
+    };
+    const draw = data => {
+      box.textContent = '';
+      const head = make(box, 'div', '', 'card');
+      make(head, 'h3', 'إجمالي القواعد الشغالة: ' + data.total.toLocaleString('en-GB'));
+      const g = make(head, 'div', '', 'grid');
+      button(g, '🔄 تحديث الكل', async () => {
+        if (box.dataset.busy) return;
+        box.dataset.busy = '1'; let failed = 0, last = null;
+        const active = data.lists.filter(x => x.on);
+        for (const [i, x] of active.entries()) {
+          head.firstChild.textContent = 'جاري تحديث ' + (i + 1) + ' من ' + active.length + '…';
+          try { last = await call('fltget', x.url); } catch (e) { failed++; }
+        }
+        delete box.dataset.busy;
+        if (failed) alert('فشل تحديث ' + failed + ' قائمة');
+        draw(last || data);
+      });
+      button(g, '➕ رابط قائمة', () => { const u = (prompt('رابط قائمة الفلاتر') || '').trim(); if (/^https?:/i.test(u)) run('fltget', u); });
+
+      const manual = make(box, 'div', '', 'card');
+      make(manual, 'h3', '✎ فلاتر يدوية');
+      const ta = make(manual, 'textarea'); ta.value = data.manual; ta.dir = 'ltr'; ta.placeholder = '||ads.example.com^';
+      ta.style.cssText = 'width:100%;box-sizing:border-box;height:90px;background:#09232c;color:#fff;border:1px solid #286b77;border-radius:14px;padding:10px';
+      button(manual, '💾 حفظ', () => run('fltsavemanual', ta.value));
+
+      data.lists.forEach(x => {
+        const card = make(box, 'div', '', 'card');
+        make(card, 'h3', listName(x.url)).dir = 'auto';
+        make(card, 'div', 'القواعد: ' + x.count.toLocaleString('en-GB') + ' — الحجم: ' + (x.size / 1024).toFixed(1) + ' KB');
+        make(card, 'small', 'آخر تحديث: ' + new Date(x.date).toLocaleString('en-GB'));
+        const bg = make(card, 'div', '', 'grid');
+        button(bg, x.on ? '✓ شغالة' : '✗ متوقفة', () => run('fltset', x.url, !x.on));
+        button(bg, '🔄 تحديث', () => run('fltget', x.url));
+        button(bg, '🗑 حذف', () => { if (confirm('حذف القائمة؟')) run('fltdel', x.url); });
+      });
+
+      const rest = Object.keys(presets).filter(k => !data.lists.some(x => x.url === presets[k]));
+      if (rest.length) {
+        const add = make(box, 'div', '', 'card'); make(add, 'h3', 'قوائم جاهزة');
+        const ag = make(add, 'div', '', 'grid');
+        rest.forEach(k => button(ag, '➕ ' + k, () => run('fltget', presets[k])));
+      }
+    };
+    run('fltlist');
+  }
+  const menuFlt = actions.menu;
+  actions.menu = () => { menuFlt(); row(['🧰 لوحة تحكم الفلاتر', filterPanel]); };
 
   const dlButton = document.createElement('button'); dlButton.hidden = true; dlButton.style.cssText = 'padding:0 8px;font-weight:700'; $('ai').before(dlButton);
   let pending = new Set(), finished = 0, dlPoll = 2, dlTick = 0;
