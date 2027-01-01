@@ -268,6 +268,7 @@ public class Engine extends CordovaPlugin {
       return true;
     }
 
+    if (action.equals("edgewait")) { edgeCb = cb; return true; }
     if (action.startsWith("flt")) { cordova.getThreadPool().execute(() -> { try { filterAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     if (action.startsWith("dl") || action.equals("downloads")) { cordova.getThreadPool().execute(() -> { try { downloadAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     cordova.getActivity().runOnUiThread(() -> { try { ui(action, a); cb.success(); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } });
@@ -300,6 +301,8 @@ public class Engine extends CordovaPlugin {
     }
   }
 
+  private volatile CallbackContext edgeCb;
+
   private Tab create(int id) {
     Tab t = new Tab(); WebView w = t.web = new WebView(cordova.getActivity()); WebSettings s = w.getSettings();
     s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
@@ -328,6 +331,9 @@ public class Engine extends CordovaPlugin {
           float dx = Math.abs(e.getX() - pull[0]), dy = e.getY() - pull[1];
           if (pull[2] == 1 && w.getScrollY() == 0 && dy > 140 * dp && dy > dx * 2) { toast("جاري التحديث…"); w.reload(); }
           pull[2] = 0;
+          // سحب من حافة اليمين للشمال يفتح الشريط الجانبي
+          float back = pull[0] - e.getX();
+          if (edgeCb != null && pull[0] > w.getWidth() - 36 * dp && back > 80 * dp && back > Math.abs(dy) * 2) { edgeCb.success(); edgeCb = null; }
           break;
       }
       return false;
@@ -894,11 +900,36 @@ public class Engine extends CordovaPlugin {
     active++;
     try {
       Context app = cordova.getActivity().getApplicationContext();
+      DownloadService.source = this::progress;
       android.content.Intent i = new android.content.Intent(app, DownloadService.class);
       if (android.os.Build.VERSION.SDK_INT >= 26) app.startForegroundService(i); else app.startService(i);
       if (android.os.Build.VERSION.SDK_INT >= 33 && !cordova.hasPermission("android.permission.POST_NOTIFICATIONS")) cordova.requestPermission(this, 77, "android.permission.POST_NOTIFICATIONS");
     } catch (Exception e) { android.util.Log.w("WebVault", e); }
   }
+
+  private final Map<Long, Long> lastDone = new HashMap<>();
+  private long lastAt;
+
+  // {title, text, percent} for the download notification (percent -1 = unknown size)
+  private String[] progress() {
+    long now = android.os.SystemClock.elapsedRealtime(), speed = 0, done = 0, size = 0;
+    int count = 0; boolean known = true; String name = null;
+    for (Job x : jobs.values()) {
+      if (x.status != 1 && x.status != 2) { lastDone.remove(x.id); continue; }
+      long d = x.done, total = x.size; Long before = lastDone.put(x.id, d);
+      if (before != null && now > lastAt) speed += Math.max(0, d - before) * 1000 / (now - lastAt);
+      count++; done += d; if (total > 0) size += total; else known = false;
+      if (name == null) name = x.name;
+    }
+    lastAt = now;
+    if (count == 0) return null;
+    int percent = known && size > 0 ? (int) Math.min(100, done * 100 / size) : -1;
+    String text = (speed >= 1048576 ? mega(speed) : (speed / 1024) + " KB") + "/s  •  " + mega(done)
+      + (percent >= 0 ? " / " + mega(size) + "  (" + percent + "%)" : "");
+    return new String[]{count > 1 ? name + "  (+" + (count - 1) + ")" : name, text, String.valueOf(percent)};
+  }
+
+  private static String mega(long bytes) { return String.format(Locale.US, "%.1f MB", bytes / 1048576.0); }
 
   private synchronized void unhold() {
     if (--active > 0) return;
