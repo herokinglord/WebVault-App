@@ -8,5 +8,17 @@
       <uses-permission android:name="android.permission.INTERNET"/>
     </config-file>
     <source-file src="Engine.java" target-dir="src/com/webvault"/>
+     <source-file src="DownloadService.java" target-dir="src/com/webvault" />
+    <config-file target="AndroidManifest.xml" parent="/manifest">
+      <uses-permission android:name="android.permission.WAKE_LOCK" />
+      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+      <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+      <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    </config-file>
+    <config-file target="AndroidManifest.xml" parent="/manifest/application">
+      <service android:name="com.webvault.DownloadService"
+          android:exported="false"
+          android:foregroundServiceType="dataSync" />
+    </config-file>   
   </platform>
 </plugin>
