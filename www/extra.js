@@ -919,12 +919,18 @@ document.addEventListener('deviceready', () => {
   .grid button.folder::before{content:'';position:absolute;top:-10px;right:-1px;width:46%;height:10px;border-radius:10px 10px 0 0;background:#ffcf5c}
   .grid button.folder::after{content:'✦ ❖ ✦';display:block;font-size:10px;color:#fff6d5;text-shadow:0 1px 2px #000a}
   .tab3d{border-radius:16px!important;border:1px solid #2fd9d0!important;background:linear-gradient(160deg,#1d5360,#0a222b)!important;box-shadow:0 5px 0 #031014,0 9px 14px #0009,inset 0 1px #fff5!important;color:#effcff!important;min-height:58px;margin-bottom:8px}
-  .drawer{position:fixed;inset:0;z-index:50;background:#0008;perspective:800px}
-  .drawer aside{position:absolute;top:0;bottom:0;right:0;width:128px;overflow-y:auto;box-sizing:border-box;padding:48px 10px 20px;background:linear-gradient(200deg,#144250,#04131a);border-left:2px solid #22e0d8;border-radius:24px 0 0 24px;box-shadow:-10px 0 30px #000c;transform-origin:right;animation:drawer .25s ease-out}
-  @keyframes drawer{from{transform:translateX(100%) rotateY(-45deg)}}
-  .drawer button{width:100%;margin-bottom:12px;padding:8px 4px;border:1px solid #2b8a92;border-radius:18px;background:linear-gradient(145deg,#1f5562,#0a1f27);color:#effcff;box-shadow:0 6px 0 #020b0e,0 10px 14px #000a,inset 0 1px #fff4}
-  .drawer .cube{display:flex;flex-direction:column;align-items:center;gap:6px}
-  .drawer button:active{transform:translateY(5px) rotateX(15deg);box-shadow:0 1px 0 #020b0e}
+  .drawer{position:fixed;inset:0;z-index:50;background:rgba(12,75,83,.28);backdrop-filter:blur(3px)}
+  .drawer aside{position:absolute;top:0;bottom:0;right:0;width:min(116px,32vw);overflow-y:auto;box-sizing:border-box;padding:34px 7px 18px;background:linear-gradient(165deg,#25818a 0%,#17616d 48%,#104b59 100%);border-left:1px solid #68e5df;border-radius:22px 0 0 22px;box-shadow:-5px 0 18px rgba(0,45,53,.22);transform-origin:right;animation:drawer .22s ease-out}
+  @keyframes drawer{from{transform:translateX(100%)}}
+  .drawer button{width:100%;min-height:64px;margin:0 0 9px;padding:8px 5px;border:1px solid rgba(170,247,241,.38);border-radius:14px;background:linear-gradient(145deg,rgba(64,163,169,.88),rgba(24,105,117,.96));color:#f5ffff;box-shadow:0 3px 7px rgba(0,45,53,.18),inset 0 1px rgba(255,255,255,.22);font-size:12px;font-weight:600;line-height:1.35}
+  .drawer .wide{min-height:48px;margin-bottom:13px;background:linear-gradient(145deg,#43aeb0,#247d89);font-size:13px}
+  .drawer .cube{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}
+  .drawer .cube .dot{width:38px;height:38px;flex:0 0 38px;border-radius:12px;box-shadow:0 2px 5px rgba(0,40,48,.18);font-size:17px}
+  .drawer .cube .label{font-size:11px;line-height:1.25;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .drawer button:active{transform:scale(.97);filter:brightness(1.08)}
+  .grid button.site{min-height:76px;padding:8px 4px;gap:6px;border:1px solid #398b91;border-radius:15px;background:linear-gradient(145deg,#1b5963,#12414c);box-shadow:0 3px 8px rgba(0,45,53,.16);}
+  .grid button.site .dot{width:42px;height:42px;border-radius:13px;box-shadow:0 2px 5px rgba(0,35,43,.2);}
+  .grid button.site .label{font-size:12px;line-height:1.25;color:#f0ffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   `);
 
   const dlButton = document.createElement('button'); dlButton.hidden = true; dlButton.style.cssText = 'padding:0 8px;font-weight:700'; $('ai').before(dlButton);
