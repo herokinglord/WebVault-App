@@ -268,6 +268,7 @@ public class Engine extends CordovaPlugin {
       return true;
     }
 
+    if (action.startsWith("flt")) { cordova.getThreadPool().execute(() -> { try { filterAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     if (action.startsWith("dl") || action.equals("downloads")) { cordova.getThreadPool().execute(() -> { try { downloadAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     cordova.getActivity().runOnUiThread(() -> { try { ui(action, a); cb.success(); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } });
     return true;
@@ -859,13 +860,51 @@ public class Engine extends CordovaPlugin {
   }
 
   private void start(Job x) {
-    if (isDlpPage(x.url)) { int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetchYt(x, turn)); return; }
+    if (isDlpPage(x.url)) { int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> { hold(); try { fetchYt(x, turn); } finally { unhold(); } }); return; }
     if (x.ytJs) {
       Tab t = tabs.get(current);
       runYtJs(x, t != null ? t.web : null);
       return;
     }
-    int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetch(x, turn));
+    int turn = ++x.turn; x.status = 1; x.reason = 0; cordova.getThreadPool().execute(() -> fetchWithRetry(x, turn));
+  }
+
+  private static final int MAX_RETRY = 20;
+
+  private void fetchWithRetry(Job x, int turn) {
+    hold();
+    try {
+      int fails = 0;
+      while (turn == x.turn) {
+        long before = x.done;
+        fetch(x, turn);
+        if (turn != x.turn || x.status != 16 || x.reason != 1004) return;
+        fails = x.done > before ? 1 : fails + 1;
+        if (fails > MAX_RETRY) return;
+        x.status = 1; x.reason = 0; saveJobs();
+        try { Thread.sleep(Math.min(30000L, 3000L * fails)); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+      }
+    } finally { unhold(); }
+  }
+
+  private int active;
+  private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+
+  private synchronized void hold() {
+    active++;
+    try {
+      Context app = cordova.getActivity().getApplicationContext();
+      android.content.Intent i = new android.content.Intent(app, DownloadService.class);
+      if (android.os.Build.VERSION.SDK_INT >= 26) app.startForegroundService(i); else app.startService(i);
+      if (android.os.Build.VERSION.SDK_INT >= 33 && !cordova.hasPermission("android.permission.POST_NOTIFICATIONS")) cordova.requestPermission(this, 77, "android.permission.POST_NOTIFICATIONS");
+    } catch (Exception e) { android.util.Log.w("WebVault", e); }
+  }
+
+  private synchronized void unhold() {
+    if (--active > 0) return;
+    final Context app = cordova.getActivity().getApplicationContext();
+    // delayed so the service has time to call startForeground
+    main.postDelayed(() -> { synchronized (Engine.this) { if (active == 0) app.stopService(new android.content.Intent(app, DownloadService.class)); } }, 3000);
   }
 
   private void fetch(Job x, int turn) {
@@ -937,8 +976,13 @@ public class Engine extends CordovaPlugin {
       if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
       else if (isYt) c.setRequestProperty("Range", "bytes=0-");
       int code = c.getResponseCode();
+      if (code == 416 && have > 0) {
+        if (("bytes */" + have).equals(c.getHeaderField("Content-Range"))) return have;
+        file.delete(); throw new IOException("bad range");
+      }
       if (code != 200 && code != 206) throw new IOException("HTTP " + code);
       if (code == 200) have = 0;
+      long len = c.getContentLengthLong(), want = len > 0 ? have + len : -1;
       try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(file, have > 0)) {
         byte[] buf = new byte[65536]; int n;
         while ((n = in.read(buf)) > 0) {
@@ -947,6 +991,7 @@ public class Engine extends CordovaPlugin {
           synchronized (x) { x.done = have; }
         }
       }
+      if (want > 0 && have < want) throw new IOException("incomplete");
       return have;
     } finally { if (c != null) c.disconnect(); }
   }
@@ -958,13 +1003,13 @@ public class Engine extends CordovaPlugin {
     File fallback = new File(vfile.getParentFile(), x.id + "_v.mp4");
     try {
       x.status = 2; x.size = -1; x.done = 0; saveJobs();
-      vfile.delete(); afile.delete(); out.delete(); fallback.delete();
+      out.delete(); fallback.delete();
       long vs = downloadToFile(x.url, vfile, x, turn);
       if (turn != x.turn) return;
       if (vs <= 0 || vfile.length() <= 0) throw new IOException("empty video");
       x.done = vs; saveJobs();
       long as = 0;
-      try { as = downloadToFile(x.audioUrl, afile, x, turn); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
+      try { as = downloadToFile(x.audioUrl, afile, x, turn); } catch (IOException e) { if (!String.valueOf(e.getMessage()).startsWith("HTTP 4")) throw e; }
       if (turn != x.turn) return;
       boolean ok = false;
       if (as > 0 && afile.length() > 0) ok = muxAV(vfile, afile, out);
@@ -985,7 +1030,7 @@ public class Engine extends CordovaPlugin {
       if (turn != x.turn) return;
       x.reason = String.valueOf(e.getMessage()).contains("403") ? 403 : 1004;
       x.status = 16;
-      try { vfile.delete(); afile.delete(); out.delete(); fallback.delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
+      try { out.delete(); fallback.delete(); } catch (Exception ignored) { android.util.Log.w("WebVault", ignored); }
     }
     saveJobs();
   }
@@ -1364,13 +1409,22 @@ public class Engine extends CordovaPlugin {
       "googletagmanager.com", "googletagservices.com", "connect.facebook.net"
     ));
     Set<String> t = new HashSet<>(), al = new HashSet<>(); int n = b.size();
-    for (File f : dir().listFiles()) if (f.getName().endsWith(".txt")) try (Reader r = new FileReader(f)) { n += parse(r, b, t, al); } catch (IOException ignored) {}
+    Set<String> offLists = prefSet("off"); android.content.SharedPreferences.Editor ed = fprefs().edit();
+    for (File f : dir().listFiles()) if (f.getName().endsWith(".txt") && !offLists.contains(f.getName())) try (Reader r = new FileReader(f)) { int c = parse(r, b, t, al); n += c; ed.putInt("n_" + f.getName(), c); } catch (IOException ignored) {}
+    ed.apply();
     block = b; third = t; allow = al; emit("rules", 0, "", n); return n;
   }
 
   private synchronized void update(JSONArray urls, CallbackContext cb) {
-    int failed = 0; String urlStr = urls.toString().replace("\\/", "/");
-    for (File f : dir().listFiles()) if (!urlStr.contains(decode(f.getName()))) f.delete();
+    int failed = 0;
+    try {
+      Set<String> all = new LinkedHashSet<>();
+      for (int i = 0; i < urls.length(); i++) all.add(urls.getString(i));
+      all.addAll(prefSet("custom")); all.removeAll(prefSet("removed"));
+      urls = new JSONArray(all);
+    } catch (JSONException ignored) {}
+    String urlStr = urls.toString().replace("\\/", "/");
+    for (File f : dir().listFiles()) if (!f.getName().equals(MANUAL) && !urlStr.contains(decode(f.getName()))) f.delete();
     for (int i = 0; i < urls.length(); i++) {
       File tmp = new File(dir(), "download.tmp");
       try {
@@ -1383,6 +1437,68 @@ public class Engine extends CordovaPlugin {
     }
     loadRules(); cb.success(failed);
   }
+  private static final String MANUAL = "manual.txt";
+  private android.content.SharedPreferences fprefs() { return cordova.getContext().getSharedPreferences("filters", Context.MODE_PRIVATE); }
+  private Set<String> prefSet(String key) { return new HashSet<>(fprefs().getStringSet(key, new HashSet<>())); }
+  private void prefSet(String key, String value, boolean add) { Set<String> s = prefSet(key); if (add) s.add(value); else s.remove(value); fprefs().edit().putStringSet(key, s).apply(); }
+  private File listFile(String url) throws IOException { return new File(dir(), url.equals("manual") ? MANUAL : URLEncoder.encode(url, "UTF-8") + ".txt"); }
+
+  private static void copy(InputStream in, OutputStream out) throws IOException { byte[] buf = new byte[16384]; for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n); }
+
+  private void filterAction(String action, JSONArray a, CallbackContext cb) throws Exception {
+    if (action.equals("flticon")) { cb.success(icon(a.getString(0))); return; }
+    synchronized (this) {
+      if (action.equals("fltget")) {
+        String url = a.getString(0); File tmp = new File(dir(), "one.tmp");
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+          c.setConnectTimeout(15000); c.setReadTimeout(30000);
+          if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+          try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(tmp)) { copy(in, o); }
+          try (Reader r = new FileReader(tmp)) { if (parse(r, new HashSet<>(), new HashSet<>(), new HashSet<>()) == 0) throw new IOException("الرابط ده مش قائمة فلاتر"); }
+          if (!tmp.renameTo(listFile(url))) throw new IOException("تعذر الحفظ");
+          prefSet("custom", url, true); prefSet("removed", url, false);
+        } finally { c.disconnect(); tmp.delete(); }
+        loadRules();
+      } else if (action.equals("fltset")) {
+        prefSet("off", listFile(a.getString(0)).getName(), !a.getBoolean(1)); loadRules();
+      } else if (action.equals("fltdel")) {
+        String url = a.getString(0); File f = listFile(url); f.delete();
+        prefSet("off", f.getName(), false); prefSet("custom", url, false); prefSet("removed", url, true); loadRules();
+      } else if (action.equals("fltsavemanual")) {
+        try (Writer w = new OutputStreamWriter(new FileOutputStream(new File(dir(), MANUAL)), "UTF-8")) { w.write(a.getString(0)); }
+        loadRules();
+      }
+      JSONArray lists = new JSONArray(); Set<String> offLists = prefSet("off");
+      for (File f : dir().listFiles()) if (f.getName().endsWith(".txt") && !f.getName().equals(MANUAL))
+        lists.put(new JSONObject().put("url", decode(f.getName())).put("count", fprefs().getInt("n_" + f.getName(), 0)).put("size", f.length()).put("date", f.lastModified()).put("on", !offLists.contains(f.getName())));
+      File m = new File(dir(), MANUAL); String manual = "";
+      if (m.exists()) try (InputStream in = new FileInputStream(m)) { ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(in, o); manual = o.toString("UTF-8"); }
+      cb.success(new JSONObject().put("total", block.size() + third.size() + allow.size()).put("lists", lists).put("manual", manual));
+    }
+  }
+
+  // site icon: fetched once, then always read from disk (works offline)
+  private String icon(String origin) throws IOException {
+    File folder = new File(cordova.getContext().getFilesDir(), "icons"); folder.mkdirs();
+    File f = new File(folder, URLEncoder.encode(origin, "UTF-8"));
+    for (String path : new String[]{"/apple-touch-icon.png", "/favicon.ico"}) {
+      if (f.exists() && f.length() > 0) break;
+      HttpURLConnection c = null;
+      try {
+        c = (HttpURLConnection) new URL(origin + path).openConnection(); c.setConnectTimeout(8000); c.setReadTimeout(8000);
+        c.setRequestProperty("User-Agent", System.getProperty("http.agent"));
+        if (c.getResponseCode() != 200) continue;
+        android.graphics.Bitmap bmp;
+        try (InputStream in = c.getInputStream()) { bmp = android.graphics.BitmapFactory.decodeStream(in); }
+        if (bmp == null) continue;
+        try (OutputStream o = new FileOutputStream(f)) { android.graphics.Bitmap.createScaledBitmap(bmp, 128, 128, true).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o); }
+      } catch (IOException e) { android.util.Log.w("WebVault", e); } finally { if (c != null) c.disconnect(); }
+    }
+    if (!f.exists() || f.length() == 0) throw new IOException("no icon");
+    try (InputStream in = new FileInputStream(f)) { ByteArrayOutputStream o = new ByteArrayOutputStream(); copy(in, o); return "data:image/png;base64," + Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP); }
+  }
+
   private static String decode(String name) { try { return URLDecoder.decode(name.replaceAll("\\.txt$", ""), "UTF-8"); } catch (Exception e) { return name; } }
 
   @Override public void onDestroy() {
