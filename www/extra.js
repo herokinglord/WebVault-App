@@ -127,13 +127,13 @@ document.addEventListener('deviceready', () => {
     const fill = () => {
       grid.textContent = '';
       const q = search.value.trim().toLowerCase();
-      if (!folder && !q) (S.folders || []).forEach(x => tile(grid, '📁 ' + x, () => {
+      if (!folder && !q) (S.folders || []).forEach(x => (b => { b.className = 'folder'; b.onclick = () => {
         if (x === '+18' && !unlock()) return;
         if (!editing) { folder = x; return show(); }
         if (!confirm('حذف المجلد؟ المواقع اللي فيه هتفضل')) return;
         S.favs.forEach(f => { if (f.folder === x) f.folder = ''; });
         S.folders = S.folders.filter(y => y !== x); save(); show();
-      }));
+      }; })(make(grid, 'button', '📁 ' + x)));
       S.favs.filter(f => !(locked() && f.folder === '+18')).filter(f => q ? (f.name + f.url).toLowerCase().includes(q) : (f.folder || '') === folder).forEach(f => {
         const b = make(grid, 'button', '', 'site');
         const dot = make(b, 'span', '', 'dot'); dot.style.background = color(f.name);
@@ -437,10 +437,16 @@ document.addEventListener('deviceready', () => {
   const GEMINI_MODELS_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
   let geminiModelsCache = null, geminiModelsAt = 0;
 
+  // أي طلب AI مايردش خلال المهلة يرجّع خطأ بدل ما يفضل "جاري التفكير"
+  const aiPost = (payload, ms = 30000) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject('انتهت المهلة: السيرفر ماردش خلال ' + ms / 1000 + ' ثانية'), ms);
+    call('aipost', payload).then(r => { clearTimeout(timer); resolve(r); }, e => { clearTimeout(timer); reject(e); });
+  });
+
   async function geminiListModels(apiKey) {
     if (geminiModelsCache && Date.now() - geminiModelsAt < 3600e3) return geminiModelsCache;
     try {
-      const raw = await call('aipost', JSON.stringify({
+      const raw = await aiPost(JSON.stringify({
         method: 'GET',
         url: GEMINI_MODELS_URL + '?pageSize=200',
         headers: {'x-goog-api-key': apiKey}
@@ -485,12 +491,12 @@ document.addEventListener('deviceready', () => {
         const url = GEMINI_MODELS_URL + '/' + encodeURIComponent(m) + ':generateContent';
         let raw;
         try {
-          raw = await call('aipost', JSON.stringify({
+          raw = await aiPost(JSON.stringify({
             url,
             headers: {'x-goog-api-key': key},
             body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
           }));
-        } catch (e) { return { error: 'فشل الاتصال: ' + e }; }
+        } catch (e) { return { busy: true, status: 0, msg: String(e) }; }
         const data = (typeof raw === 'string') ? JSON.parse(raw) : raw;
         const st = data.status;
         let msg = data.body;
@@ -520,7 +526,7 @@ document.addEventListener('deviceready', () => {
       const cands = [];
       if (S.geminiModel && models.includes(S.geminiModel)) cands.push(S.geminiModel);
       for (const m of ranked) if (!cands.includes(m)) cands.push(m);
-      const queue = cands.slice(0, 6);
+      const queue = cands.slice(0, 3);
 
       let lastErr = null;
       for (const m of queue) {
@@ -533,6 +539,7 @@ document.addEventListener('deviceready', () => {
         lastErr = r;
         await new Promise(res => setTimeout(res, 600));
       }
+      if (lastErr && lastErr.busy && !lastErr.status) return { error: 'فشل الاتصال: ' + lastErr.msg };
       if (lastErr && lastErr.busy) {
         return { error: 'الخدمة مزدحمة حالياً (HTTP ' + lastErr.status + ') على كل الموديلات المتاحة. أعد المحاولة بعد قليل.' };
       }
@@ -541,7 +548,7 @@ document.addEventListener('deviceready', () => {
 
     try {
       const payload = JSON.stringify({ url: cfg.url, headers: cfg.headers(key), body: JSON.stringify(cfg.body(prompt)) });
-      const raw = await call('aipost', payload);
+      const raw = await aiPost(payload);
       const data = (typeof raw === 'string') ? JSON.parse(raw) : raw;
       if (data.status >= 400) {
         let msg = data.body;
@@ -847,6 +854,78 @@ document.addEventListener('deviceready', () => {
   }
   const menuFlt = actions.menu;
   actions.menu = () => { menuFlt(); row(['🧰 لوحة تحكم الفلاتر', filterPanel]); };
+
+  // ========== قوائم جاهزة ==========
+  Object.assign(presets, {
+    'Liste AR (عربي)': 'https://easylist-downloads.adblockplus.org/Liste_AR.txt',
+    'Fanboy Annoyance': 'https://secure.fanboy.co.nz/fanboy-annoyance.txt',
+    'Fanboy Social': 'https://easylist.to/easylist/fanboy-social.txt',
+    'AdGuard Mobile Ads': 'https://filters.adtidy.org/extension/ublock/filters/11.txt',
+    'AdGuard Tracking': 'https://filters.adtidy.org/extension/ublock/filters/3.txt',
+    'AdGuard Social': 'https://filters.adtidy.org/extension/ublock/filters/4.txt',
+    'AdGuard Annoyances': 'https://filters.adtidy.org/extension/ublock/filters/14.txt',
+    'uBlock Privacy': 'https://ublockorigin.github.io/uAssets/filters/privacy.txt',
+    'uBlock Badware': 'https://ublockorigin.github.io/uAssets/filters/badware.txt',
+    'Peter Lowe': 'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext',
+    'URLhaus (روابط ضارة)': 'https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-online.txt',
+    'OISD Small': 'https://small.oisd.net/'
+  });
+
+  // ========== زر الترجمة ==========
+  const trBtn = document.createElement('button'); trBtn.textContent = '🌐'; trBtn.style.cssText = 'padding:0 8px'; trBtn.onclick = translate; $('ai').before(trBtn);
+
+  // ========== الشريط الجانبي ==========
+  let drawer = null;
+  const closeDrawer = () => { if (!drawer) return; drawer.remove(); drawer = null; show(); };
+  function openDrawer() {
+    if (drawer) return;
+    call('hide');
+    drawer = make(document.body, 'div', '', 'drawer');
+    drawer.onclick = e => { if (e.target === drawer) closeDrawer(); };
+    const side = make(drawer, 'aside');
+    const go = fn => { drawer.remove(); drawer = null; show(); fn(); };
+    make(side, 'button', '🌐 ترجمة الصفحة', 'wide').onclick = () => go(translate);
+    S.favs.filter(f => !(locked() && f.folder === '+18')).forEach(f => {
+      const b = make(side, 'button', '', 'cube');
+      const dot = make(b, 'span', [...f.name][0], 'dot'); dot.style.background = color(f.name);
+      let origin = ''; try { origin = new URL(f.url).origin; } catch (e) {}
+      const put = src => { const i = new Image(); i.src = src; i.style.cssText = 'width:100%;height:100%;object-fit:cover'; dot.textContent = ''; dot.append(i); };
+      if (iconCache[origin]) put(iconCache[origin]); else if (origin) call('flticon', origin).then(s => put(iconCache[origin] = s)).catch(() => {});
+      make(b, 'span', f.name, 'label').dir = 'auto';
+      b.onclick = () => go(() => open(f.url));
+    });
+  }
+  let touch = null;
+  document.addEventListener('touchstart', e => { const t = e.touches[0]; touch = {x: t.clientX, y: t.clientY}; }, {passive: true});
+  document.addEventListener('touchend', e => {
+    if (!touch) return;
+    const t = e.changedTouches[0], dx = t.clientX - touch.x, dy = Math.abs(t.clientY - touch.y);
+    if (!drawer && touch.x > innerWidth - 36 && dx < -60 && dy < -dx / 2) openDrawer();
+    else if (drawer && dx > 60 && dy < dx / 2) closeDrawer();
+    touch = null;
+  }, {passive: true});
+  const edgeWait = () => call('edgewait').then(() => { openDrawer(); edgeWait(); }).catch(() => {});
+  edgeWait();
+
+  // ========== شكل التبويبات ==========
+  document.querySelector('nav').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (b && b.textContent.includes('تبويبات')) setTimeout(() => $('page').querySelectorAll('button').forEach(x => x.classList.add('tab3d')), 0);
+  });
+
+  // ========== أشكال 3D ==========
+  make(document.head, 'style', `
+  .grid button.folder{position:relative;margin-top:10px;border:1px solid #ffd36a;border-radius:6px 16px 16px 16px;background:linear-gradient(160deg,#ffcf5c,#d98a12 60%,#9a5a05);color:#241400;font-weight:700;box-shadow:0 6px 0 #5c3502,0 12px 16px #000a,inset 0 2px 3px #fff9,inset 0 0 0 4px #ffffff26;text-shadow:0 1px #fff7}
+  .grid button.folder::before{content:'';position:absolute;top:-10px;right:-1px;width:46%;height:10px;border-radius:10px 10px 0 0;background:#ffcf5c}
+  .grid button.folder::after{content:'✦ ❖ ✦';display:block;font-size:10px;color:#fff6d5;text-shadow:0 1px 2px #000a}
+  .tab3d{border-radius:16px!important;border:1px solid #2fd9d0!important;background:linear-gradient(160deg,#1d5360,#0a222b)!important;box-shadow:0 5px 0 #031014,0 9px 14px #0009,inset 0 1px #fff5!important;color:#effcff!important;min-height:58px;margin-bottom:8px}
+  .drawer{position:fixed;inset:0;z-index:50;background:#0008;perspective:800px}
+  .drawer aside{position:absolute;top:0;bottom:0;right:0;width:128px;overflow-y:auto;box-sizing:border-box;padding:48px 10px 20px;background:linear-gradient(200deg,#144250,#04131a);border-left:2px solid #22e0d8;border-radius:24px 0 0 24px;box-shadow:-10px 0 30px #000c;transform-origin:right;animation:drawer .25s ease-out}
+  @keyframes drawer{from{transform:translateX(100%) rotateY(-45deg)}}
+  .drawer button{width:100%;margin-bottom:12px;padding:8px 4px;border:1px solid #2b8a92;border-radius:18px;background:linear-gradient(145deg,#1f5562,#0a1f27);color:#effcff;box-shadow:0 6px 0 #020b0e,0 10px 14px #000a,inset 0 1px #fff4}
+  .drawer .cube{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .drawer button:active{transform:translateY(5px) rotateX(15deg);box-shadow:0 1px 0 #020b0e}
+  `);
 
   const dlButton = document.createElement('button'); dlButton.hidden = true; dlButton.style.cssText = 'padding:0 8px;font-weight:700'; $('ai').before(dlButton);
   let pending = new Set(), finished = 0, dlPoll = 2, dlTick = 0;
