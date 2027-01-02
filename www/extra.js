@@ -959,6 +959,58 @@ document.addEventListener('deviceready', () => {
   .drawer button.x{display:block;width:40px;height:40px;border-radius:50%;border:1.5px solid #22e6f088;margin:0 auto 14px 0}
   `);
 
+  // ========== كلمات المرور وبرنامج التحميل ==========
+  // قارئ CSV يدعم علامات التنصيص (صيغة تصدير كروم)
+  function parseCsv(text) {
+    const rows = [[]]; let cell = '', quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+      else if (c === '"') quoted = true;
+      else if (c === ',') { rows[rows.length - 1].push(cell); cell = ''; }
+      else if (c === '\n') { rows[rows.length - 1].push(cell); cell = ''; rows.push([]); }
+      else if (c !== '\r') cell += c;
+    }
+    rows[rows.length - 1].push(cell);
+    const head = rows.shift().map(x => x.replace('\ufeff', '').toLowerCase());
+    const at = n => head.indexOf(n);
+    if (at('url') < 0 || at('password') < 0) return [];
+    return rows.map(r => ({url: r[at('url')] || '', user: r[at('username')] || '', pass: r[at('password')] || ''}));
+  }
+
+  async function passPanel() {
+    panel(); row(['العودة', show]);
+    const box = make($('page'), 'div', '', 'card'); make(box, 'h3', '🔑 كلمات المرور');
+    const file = make(box, 'input'); file.type = 'file'; file.accept = '.csv,text/*';
+    make(box, 'small', 'كروم: الإعدادات ← مدير كلمات المرور ← تصدير. وامسح ملف CSV بعد الاستيراد.');
+    file.onchange = async () => {
+      const logins = parseCsv(await file.files[0].text());
+      if (!logins.length) return alert('ده مش ملف كلمات مرور من كروم');
+      alert('تم استيراد ' + await call('pwimport', logins)); passPanel();
+    };
+    const list = make($('page'), 'div');
+    const draw = logins => {
+      list.textContent = '';
+      logins.forEach((x, i) => {
+        const card = make(list, 'div', '', 'card'); make(card, 'h3', x.host).dir = 'ltr';
+        const info = make(card, 'div', x.user + '  ••••••'); info.dir = 'ltr';
+        const g = make(card, 'div', '', 'grid');
+        make(g, 'button', '🌐 فتح').onclick = () => open('https://' + x.host);
+        make(g, 'button', '👁 إظهار').onclick = () => { info.textContent = x.user + '  ' + x.pass; };
+        make(g, 'button', '🗑 حذف').onclick = async () => { if (confirm('حذف؟')) draw(await call('pwdel', i)); };
+      });
+    };
+    make(box, 'button', 'عرض المحفوظ').onclick = () => call('pwlist').then(draw).catch(e => alert(e));
+  }
+
+  async function downloaderPanel() {
+    const now = await call('pwmode'); panel(); row(['العودة', show]);
+    [['ask', 'اسألني كل مرة'], ['in', 'تحميل WebVault'], ['out', 'برنامج خارجي']].forEach(([v, t]) =>
+      row([(now === v ? '✓ ' : '') + t, () => call('pwmode', v).then(downloaderPanel)]));
+  }
+  const menuPw = actions.menu;
+  actions.menu = () => { menuPw(); row(['🔑 كلمات المرور', passPanel]); row(['📥 برنامج التحميل', downloaderPanel]); };
+
   const dlButton = document.createElement('button'); dlButton.hidden = true; dlButton.style.cssText = 'padding:0 8px;font-weight:700'; $('ai').before(dlButton);
   let pending = new Set(), finished = 0, dlPoll = 2, dlTick = 0;
   dlButton.onclick = () => { finished = 0; dlButton.hidden = !pending.size; showDownloads(); };
