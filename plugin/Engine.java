@@ -268,6 +268,7 @@ public class Engine extends CordovaPlugin {
       return true;
     }
 
+    if (action.startsWith("pw")) { cordova.getThreadPool().execute(() -> { try { vaultAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     if (action.equals("edgewait")) { edgeCb = cb; return true; }
     if (action.startsWith("flt")) { cordova.getThreadPool().execute(() -> { try { filterAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
     if (action.startsWith("dl") || action.equals("downloads")) { cordova.getThreadPool().execute(() -> { try { downloadAction(action, a, cb); } catch (Exception e) { cb.error(String.valueOf(e.getMessage())); } }); return true; }
@@ -405,7 +406,7 @@ public class Engine extends CordovaPlugin {
         t.videos.clear(); t.videoLabels.clear(); t.videoAudio.clear(); t.ytAudio = "";
         showVideoButton(); emit("page", id, url, 0);
       }
-      @Override public void onPageFinished(WebView v, String url) { v.evaluateJavascript(CAPTURE_JS, null); if (enabled && obsEnabled && !matches(off, t.host)) v.evaluateJavascript(OBS_JS, null); }
+      @Override public void onPageFinished(WebView v, String url) { autofill(v, url); v.evaluateJavascript(CAPTURE_JS, null); if (enabled && obsEnabled && !matches(off, t.host)) v.evaluateJavascript(OBS_JS, null); }
       @Override public void onLoadResource(WebView v, String url) {}
       @Override public void doUpdateVisitedHistory(WebView v, String url, boolean reload) { emit("page", id, url, t.blocked); v.post(() -> showVideoButton()); }
     });
@@ -413,6 +414,7 @@ public class Engine extends CordovaPlugin {
     w.setWebChromeClient(new WebChromeClient() {
       @Override public void onProgressChanged(WebView v, int p) { if (id == current) showProgress(p); }
       @Override public boolean onJsPrompt(WebView v, String url, String message, String def, JsPromptResult res) {
+        if (message != null && message.startsWith("__wv_pw__:")) { res.confirm(""); offerSave(url, message.substring(10)); return true; }
         String pre = "__wv_media__:";
         if (message != null && message.startsWith(pre)) {
           try {
@@ -580,6 +582,128 @@ public class Engine extends CordovaPlugin {
     player.setMediaItem(androidx.media3.common.MediaItem.fromUri(url)); player.prepare(); player.play();
   }
 
+  // ===== خزنة كلمات المرور (AES-GCM بمفتاح في Android Keystore) =====
+  private CallbackContext unlockCb;
+  private long unlockedAt;
+
+  private javax.crypto.SecretKey vaultKey() throws Exception {
+    java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+    if (!ks.containsAlias("wv_vault")) {
+      javax.crypto.KeyGenerator g = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore");
+      g.init(new android.security.keystore.KeyGenParameterSpec.Builder("wv_vault", 3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+      g.generateKey();
+    }
+    return (javax.crypto.SecretKey) ks.getKey("wv_vault", null);
+  }
+
+  private android.content.SharedPreferences vaultPrefs() { return cordova.getContext().getSharedPreferences("vault", Context.MODE_PRIVATE); }
+
+  private synchronized JSONArray vault() throws Exception {
+    String data = vaultPrefs().getString("data", null);
+    if (data == null) return new JSONArray();
+    String[] p = data.split(":");
+    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+    c.init(Cipher.DECRYPT_MODE, vaultKey(), new javax.crypto.spec.GCMParameterSpec(128, Base64.decode(p[0], Base64.NO_WRAP)));
+    return new JSONArray(new String(c.doFinal(Base64.decode(p[1], Base64.NO_WRAP)), "UTF-8"));
+  }
+
+  private synchronized void saveVault(JSONArray list) throws Exception {
+    Cipher c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, vaultKey());
+    byte[] out = c.doFinal(list.toString().getBytes("UTF-8"));
+    vaultPrefs().edit().putString("data", Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(out, Base64.NO_WRAP)).apply();
+  }
+
+  private static String bare(String url) { String h = url == null ? null : Uri.parse(url).getHost(); return h == null ? "" : h.replaceFirst("^www\\.", ""); }
+
+  private synchronized void putLogin(String url, String user, String pass) throws Exception {
+    JSONArray list = vault(); String h = bare(url);
+    for (int i = 0; i < list.length(); i++) {
+      JSONObject o = list.getJSONObject(i);
+      if (o.getString("host").equals(h) && o.getString("user").equals(user)) { o.put("pass", pass); saveVault(list); return; }
+    }
+    list.put(new JSONObject().put("host", h).put("user", user).put("pass", pass)); saveVault(list);
+  }
+
+  private void vaultAction(String action, JSONArray a, CallbackContext cb) throws Exception {
+    if (action.equals("pwmode")) {
+      if (a.length() > 0) vaultPrefs().edit().putString("dl", a.getString(0)).apply();
+      cb.success(vaultPrefs().getString("dl", "ask")); return;
+    }
+    if (action.equals("pwimport")) {
+      JSONArray in = a.getJSONArray(0); int n = 0;
+      for (int i = 0; i < in.length(); i++) {
+        JSONObject o = in.getJSONObject(i);
+        if (bare(o.optString("url")).isEmpty() || o.optString("pass").isEmpty()) continue;
+        putLogin(o.getString("url"), o.optString("user"), o.getString("pass")); n++;
+      }
+      cb.success(n); return;
+    }
+    // العرض والحذف محتاجين قفل الشاشة
+    android.app.KeyguardManager km = (android.app.KeyguardManager) cordova.getActivity().getSystemService(Context.KEYGUARD_SERVICE);
+    if (km.isDeviceSecure() && android.os.SystemClock.elapsedRealtime() - unlockedAt > 120000) {
+      unlockCb = cb;
+      cordova.startActivityForResult(this, km.createConfirmDeviceCredentialIntent("كلمات المرور", "أكد هويتك"), 78); return;
+    }
+    if (action.equals("pwdel")) { JSONArray list = vault(); list.remove(a.getInt(0)); saveVault(list); }
+    cb.success(vault());
+  }
+
+  @Override public void onActivityResult(int code, int result, android.content.Intent data) {
+    if (code != 78 || unlockCb == null) return;
+    try {
+      if (result != android.app.Activity.RESULT_OK) unlockCb.error("لم يتم التأكيد");
+      else { unlockedAt = android.os.SystemClock.elapsedRealtime(); unlockCb.success(vault()); }
+    } catch (Exception e) { unlockCb.error(String.valueOf(e.getMessage())); }
+    unlockCb = null;
+  }
+
+  // ملء بيانات الدخول المحفوظة، والتقاط الجديدة عند الإرسال (https فقط)
+  private void autofill(WebView w, String url) {
+    if (url == null || !url.startsWith("https:")) return;
+    w.evaluateJavascript("(function(){if(window.__wvpw)return;window.__wvpw=1;function grab(){var p=document.querySelector('input[type=password]');if(!p||!p.value)return;var u='',all=document.querySelectorAll('input');for(var i=0;i<all.length;i++){if(all[i]===p)break;if(/text|email|tel/.test(all[i].type)&&all[i].value)u=all[i].value;}var k=u+'|'+p.value;if(k===window.__wvlast)return;window.__wvlast=k;prompt('__wv_pw__:'+JSON.stringify({u:u,p:p.value}));}document.addEventListener('submit',grab,true);document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('button,input[type=submit]'))grab();},true);})()", null);
+    try {
+      JSONArray list = vault();
+      for (int i = list.length() - 1; i >= 0; i--) {
+        JSONObject o = list.getJSONObject(i);
+        if (!o.getString("host").equals(bare(url))) continue;
+        w.evaluateJavascript("(function(u,v){function set(e,x){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,x);e.dispatchEvent(new Event('input',{bubbles:true}));}function fill(){var p=document.querySelector('input[type=password]');if(!p||p.value)return;var all=document.querySelectorAll('input'),t=null;for(var i=0;i<all.length;i++){if(all[i]===p)break;if(/text|email|tel/.test(all[i].type))t=all[i];}if(t&&!t.value)set(t,u);set(p,v);}fill();setTimeout(fill,1500);})(" + JSONObject.quote(o.getString("user")) + "," + JSONObject.quote(o.getString("pass")) + ")", null);
+        break;
+      }
+    } catch (Exception e) { android.util.Log.w("WebVault", e); }
+  }
+
+  private void offerSave(String url, String json) {
+    try {
+      JSONObject o = new JSONObject(json); String user = o.getString("u"), pass = o.getString("p"), h = bare(url);
+      if (url == null || !url.startsWith("https:") || h.isEmpty()) return;
+      JSONArray list = vault();
+      for (int i = 0; i < list.length(); i++) { JSONObject x = list.getJSONObject(i); if (x.getString("host").equals(h) && x.getString("user").equals(user) && x.getString("pass").equals(pass)) return; }
+      new android.app.AlertDialog.Builder(cordova.getActivity()).setTitle("حفظ كلمة المرور؟").setMessage(h + "\n" + user)
+        .setPositiveButton("حفظ", (d, w) -> { try { putLogin(url, user, pass); toast("اتحفظت"); } catch (Exception e) { toast("تعذر الحفظ"); } })
+        .setNegativeButton("لا", null).show();
+    } catch (Exception e) { android.util.Log.w("WebVault", e); }
+  }
+
+  // ===== اختيار برنامج التحميل =====
+  private void download(String url, String agent, String disposition, String mime, String referer, WebView source, String audioUrl) {
+    String mode = vaultPrefs().getString("dl", "ask");
+    Runnable inside = () -> downloadNow(url, agent, disposition, mime, referer, source, audioUrl);
+    Runnable outside = () -> {
+      android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+      i.setDataAndType(Uri.parse(url), mime == null || mime.isEmpty() ? "*/*" : mime);
+      if (referer != null) i.putExtra(android.content.Intent.EXTRA_REFERRER, Uri.parse(referer));
+      try { cordova.getActivity().startActivity(android.content.Intent.createChooser(i, "تحميل باستخدام")); }
+      catch (Exception e) { toast("مفيش برنامج مناسب"); }
+    };
+    // الصوت المنفصل وروابط blob ما تنفعش لبرنامج خارجي
+    if (!url.startsWith("http") || (audioUrl != null && !audioUrl.isEmpty()) || mode.equals("in")) { inside.run(); return; }
+    cordova.getActivity().runOnUiThread(() -> {
+      if (mode.equals("out")) outside.run();
+      else new android.app.AlertDialog.Builder(cordova.getActivity()).setTitle("التحميل بواسطة")
+        .setItems(new String[]{"WebVault", "برنامج خارجي"}, (d, which) -> (which == 0 ? inside : outside).run()).show();
+    });
+  }
+
   private boolean listBlocksPage(String url, String h, String source) {
     return AdBlock.ready ? AdBlock.check(url, "https://" + source + "/", "document") : matches(block, h) || matches(third, h);
   }
@@ -711,7 +835,7 @@ public class Engine extends CordovaPlugin {
 
   private void download(String url, String agent, String disposition, String mime, String referer) { download(url, agent, disposition, mime, referer, null, null); }
   private void download(String url, String agent, String disposition, String mime, String referer, WebView source) { download(url, agent, disposition, mime, referer, source, null); }
-  private void download(String url, String agent, String disposition, String mime, String referer, WebView source, String audioUrl) {
+  private void downloadNow(String url, String agent, String disposition, String mime, String referer, WebView source, String audioUrl) {
     if (url == null) return;
     url = cleanMediaUrl(url);
     if (audioUrl != null && !audioUrl.isEmpty()) audioUrl = cleanMediaUrl(audioUrl); else audioUrl = null;
