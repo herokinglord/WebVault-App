@@ -396,7 +396,7 @@ public class Engine extends CordovaPlugin {
         String full = r.getUrl().toString();
         if (!enabled || !r.isForMainFrame() || h == null || t.host.isEmpty() || matches(off, t.host) || matches(allow, h) || site(h).equals(site(t.host))) return false;
         boolean bad = isAdHost(h) || isAdUrl(full) || listBlocksPage(full, h, t.host);
-        if (bad) { emit("blocked", id, "", ++t.blocked); return true; }
+        if (bad) { emit("blocked", id, "", ++t.blocked); toast("اتحجب: " + h); return true; }
         return false;
       }
 
@@ -450,32 +450,18 @@ public class Engine extends CordovaPlugin {
       }
       // الرابط المطلوب في نافذة جديدة (window.open / target=_blank) يتفتح في نفس التبويب
       @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
-        if (!gesture) return false;
+        if (!gesture) { toast("اتمنعت نافذة بتفتح من غير ضغطة"); return false; }
         // رابط عادي: افتحه مباشرة
         WebView.HitTestResult hit = v.getHitTestResult(); String link = hit.getExtra(), here = v.getUrl();
         if (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE && link != null && link.startsWith("http")
             && (here == null || !link.split("#")[0].equals(here.split("#")[0]))) { openPopup(t, id, Uri.parse(link)); return false; }
-        final WebView temp = new WebView(cordova.getActivity());
-        temp.setWebViewClient(new WebViewClient() {
-          private boolean handled;
-          @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
-            return take(view, r.getUrl());
-          }
-          @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap f) { take(view, Uri.parse(url)); }
-          // about:blank وأمثالها تتساب لحد ما الرابط الحقيقي يوصل
-          private boolean take(WebView view, Uri uri) {
-            String sc = uri.getScheme();
-            if (handled || !("http".equals(sc) || "https".equals(sc))) return handled;
-            handled = true; view.stopLoading(); openPopup(t, id, uri); view.post(view::destroy); return true;
-          }
-        });
-        ((WebView.WebViewTransport) msg.obj).setWebView(temp); msg.sendToTarget();
+        showPopup(t, msg);
         return true;
       }
       @Override public void onShowCustomView(View view, CustomViewCallback done) {
         if (full != null) { done.onCustomViewHidden(); return; }
-        full = view; fullDone = done; view.setBackgroundColor(0xFF000000); view.setKeepScreenOn(true);
-        ((ViewGroup) cordova.getActivity().getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout box = new VideoTouch(view); full = box; fullDone = done; view.setBackgroundColor(0xFF000000); view.setKeepScreenOn(true);
+        ((ViewGroup) cordova.getActivity().getWindow().getDecorView()).addView(box, new FrameLayout.LayoutParams(-1, -1));
         cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         view.setFocusableInTouchMode(true); view.requestFocus();
         view.setOnKeyListener((vv, key, e) -> { if (key != KeyEvent.KEYCODE_BACK) return false; if (e.getAction() == KeyEvent.ACTION_UP) hideFull(); return true; });
@@ -493,6 +479,57 @@ public class Engine extends CordovaPlugin {
     return t;
   }
 
+  // سحب رأسي على الفيديو: الشمال للإضاءة واليمين للصوت (اللمسة العادية بتوصل للمشغل)
+  private class VideoTouch extends FrameLayout {
+    private final android.widget.TextView label;
+    private final android.media.AudioManager audio;
+    private float x0, y0, start;
+    private boolean drag;
+    private final Runnable hide;
+
+    VideoTouch(View video) {
+      super(cordova.getActivity());
+      addView(video, new FrameLayout.LayoutParams(-1, -1));
+      label = new android.widget.TextView(cordova.getActivity());
+      label.setTextColor(0xFFFFFFFF); label.setTextSize(22); label.setBackgroundColor(0xAA000000); label.setPadding(40, 24, 40, 24);
+      label.setVisibility(GONE); hide = () -> label.setVisibility(GONE);
+      addView(label, new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER));
+      audio = (android.media.AudioManager) cordova.getActivity().getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    private boolean left() { return x0 < getWidth() / 2f; }
+
+    @Override public boolean onInterceptTouchEvent(android.view.MotionEvent e) {
+      if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { x0 = e.getX(); y0 = e.getY(); drag = false; return false; }
+      if (e.getActionMasked() != android.view.MotionEvent.ACTION_MOVE) return false;
+      float dy = Math.abs(e.getY() - y0), dp = getResources().getDisplayMetrics().density;
+      if (y0 < 40 * dp || dy < 24 * dp || dy < Math.abs(e.getX() - x0) * 2) return false;
+      drag = true; y0 = e.getY();
+      if (left()) {
+        float now = cordova.getActivity().getWindow().getAttributes().screenBrightness;
+        start = now < 0 ? 0.5f : now;
+      } else start = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+      return true;
+    }
+
+    @Override public boolean onTouchEvent(android.view.MotionEvent e) {
+      if (!drag) return true;
+      if (e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+        float v = Math.max(0f, Math.min(1f, start + (y0 - e.getY()) / (getHeight() * 0.8f)));
+        if (left()) brightness(Math.max(0.01f, v));
+        else audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(v * audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)), 0);
+        label.setText((left() ? "☀ " : "🔊 ") + Math.round(v * 100) + "%");
+        label.setVisibility(VISIBLE); removeCallbacks(hide); postDelayed(hide, 900);
+      }
+      return true;
+    }
+  }
+
+  private void brightness(float value) {
+    android.view.WindowManager.LayoutParams lp = cordova.getActivity().getWindow().getAttributes();
+    lp.screenBrightness = value; cordova.getActivity().getWindow().setAttributes(lp);
+  }
+
   private boolean listBlocksPage(String url, String h, String source) {
     return AdBlock.ready ? AdBlock.check(url, "https://" + source + "/", "document") : matches(block, h) || matches(third, h);
   }
@@ -508,6 +545,33 @@ public class Engine extends CordovaPlugin {
     if (path.matches(".*\\.(woff2?|ttf|otf)")) return "font";
     if (accept.startsWith("text/html")) return "sub_frame";
     return "xmlhttprequest";
+  }
+
+  // نافذة حقيقية للصفحات اللي بتفتح بـ window.open (بتشغل السكريبت والتحويلات)
+  private void showPopup(Tab t, android.os.Message msg) {
+    final WebView w = new WebView(cordova.getActivity()); WebSettings s = w.getSettings();
+    s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setUseWideViewPort(true); s.setLoadWithOverviewMode(true);
+    android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+    final android.app.Dialog d = new android.app.Dialog(cordova.getActivity(), android.R.style.Theme_DeviceDefault_NoActionBar);
+    d.setContentView(w);
+    d.setOnDismissListener(x -> new android.os.Handler(android.os.Looper.getMainLooper()).post(w::destroy));
+    d.setOnKeyListener((x, key, e) -> {
+      if (key != KeyEvent.KEYCODE_BACK) return false;
+      if (e.getAction() == KeyEvent.ACTION_UP) { if (w.canGoBack()) w.goBack(); else d.dismiss(); }
+      return true;
+    });
+    w.setWebViewClient(new WebViewClient() {
+      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+        String sc = r.getUrl().getScheme(), h = r.getUrl().getHost();
+        if (!("http".equals(sc) || "https".equals(sc))) return true;
+        if (enabled && !matches(off, t.host) && (isAdHost(h) || isAdUrl(r.getUrl().toString()))) { toast("اتحجب: " + h); d.dismiss(); return true; }
+        return false;
+      }
+    });
+    w.setWebChromeClient(new WebChromeClient() { @Override public void onCloseWindow(WebView v) { d.dismiss(); } });
+    w.setDownloadListener((url, agent, disposition, mime, len) -> { download(url, agent, disposition, mime, w.getUrl(), t.web); d.dismiss(); });
+    ((WebView.WebViewTransport) msg.obj).setWebView(w); msg.sendToTarget();
+    d.show();
   }
 
   private void openPopup(Tab t, int id, Uri uri) {
@@ -1437,7 +1501,8 @@ public class Engine extends CordovaPlugin {
     FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) loading.getLayoutParams(); lp.topMargin = (int) (top * d); loading.setLayoutParams(lp);
     loading.setProgress(p); loading.setVisibility(visible && p < 100 ? View.VISIBLE : View.GONE); loading.bringToFront();
   }
-  private void hideFull() { if (full == null) return; ((ViewGroup) full.getParent()).removeView(full); full = null; cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); fullDone.onCustomViewHidden(); }
+  private void hideFull() {
+    if (full != null) brightness(-1f); if (full == null) return; ((ViewGroup) full.getParent()).removeView(full); full = null; cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); fullDone.onCustomViewHidden(); }
 
   private static boolean matches(Set<String> set, String h) { while (true) { if (set.contains(h)) return true; int i = h.indexOf('.'); if (i < 0) return false; h = h.substring(i + 1); } }
   private static String site(String h) { String[] p = h.split("\\."); if (p.length < 2) return h; if (p.length >= 3) { String last2 = p[p.length - 2] + "." + p[p.length - 1]; if (TLD2.contains(last2)) return p[p.length - 3] + "." + last2; } return p[p.length - 2] + "." + p[p.length - 1]; }
