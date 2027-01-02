@@ -460,12 +460,14 @@ public class Engine extends CordovaPlugin {
       }
       @Override public void onShowCustomView(View view, CustomViewCallback done) {
         if (full != null) { done.onCustomViewHidden(); return; }
-        FrameLayout box = new VideoTouch(view); full = box; fullDone = done; view.setBackgroundColor(0xFF000000); view.setKeepScreenOn(true);
+        FrameLayout box = new VideoTouch(view); full = box;
+        videoBar(box, "↻ تدوير", (Runnable) this::rotate, "🎚 الجودة", (Runnable) () -> { hideFull(); openPlayer(t); }); fullDone = done; view.setBackgroundColor(0xFF000000); view.setKeepScreenOn(true);
         ((ViewGroup) cordova.getActivity().getWindow().getDecorView()).addView(box, new FrameLayout.LayoutParams(-1, -1));
         cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         view.setFocusableInTouchMode(true); view.requestFocus();
         view.setOnKeyListener((vv, key, e) -> { if (key != KeyEvent.KEYCODE_BACK) return false; if (e.getAction() == KeyEvent.ACTION_UP) hideFull(); return true; });
       }
+      private void rotate() { Engine.this.rotate(); }
       @Override public void onHideCustomView() { hideFull(); }
     });
 
@@ -528,6 +530,54 @@ public class Engine extends CordovaPlugin {
   private void brightness(float value) {
     android.view.WindowManager.LayoutParams lp = cordova.getActivity().getWindow().getAttributes();
     lp.screenBrightness = value; cordova.getActivity().getWindow().setAttributes(lp);
+  }
+
+  private void rotate() {
+    boolean wide = cordova.getActivity().getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+    cordova.getActivity().setRequestedOrientation(wide ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+  }
+
+  private void videoBar(FrameLayout box, Object... items) {
+    android.widget.LinearLayout bar = new android.widget.LinearLayout(cordova.getActivity());
+    for (int i = 0; i < items.length; i += 2) {
+      android.widget.TextView b = new android.widget.TextView(cordova.getActivity());
+      b.setText((String) items[i]); b.setTextColor(0xFFFFFFFF); b.setBackgroundColor(0x88000000); b.setPadding(30, 20, 30, 20);
+      Runnable action = (Runnable) items[i + 1]; b.setOnClickListener(v -> action.run()); bar.addView(b);
+    }
+    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.LEFT);
+    lp.setMargins(20, 90, 0, 0); box.addView(bar, lp);
+  }
+
+  // مشغل داخلي (ExoPlayer) للرابط اللي التطبيق لقطه، وفيه اختيار الجودة
+  private void openPlayer(Tab t) {
+    String url = null;
+    synchronized (t.videos) {
+      for (String u : t.videos.values()) { if (url == null) url = u; if (u.contains(".m3u8")) { url = u; break; } }
+    }
+    if (url == null) { toast("لسه ما اتلقطش رابط للفيديو، شغّله الأول"); return; }
+    Map<String, String> headers = new HashMap<>();
+    if (t.web.getUrl() != null) headers.put("Referer", t.web.getUrl());
+    String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+    if (cookie != null) headers.put("Cookie", cookie);
+    Context c = cordova.getActivity();
+    androidx.media3.datasource.DefaultHttpDataSource.Factory http = new androidx.media3.datasource.DefaultHttpDataSource.Factory()
+      .setUserAgent(t.web.getSettings().getUserAgentString()).setDefaultRequestProperties(headers).setAllowCrossProtocolRedirects(true);
+    androidx.media3.exoplayer.ExoPlayer player = new androidx.media3.exoplayer.ExoPlayer.Builder(c)
+      .setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(c).setDataSourceFactory(http)).build();
+    androidx.media3.ui.PlayerView view = new androidx.media3.ui.PlayerView(c);
+    view.setPlayer(player); view.setKeepScreenOn(true);
+    final android.app.Dialog d = new android.app.Dialog(c, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+    VideoTouch box = new VideoTouch(view);
+    videoBar(box, "🎚 الجودة", (Runnable) () -> new androidx.media3.ui.TrackSelectionDialogBuilder(c, "الجودة", player, androidx.media3.common.C.TRACK_TYPE_VIDEO).build().show(),
+      "↻ تدوير", (Runnable) this::rotate,
+      "⛶ ملء", (Runnable) () -> view.setResizeMode(view.getResizeMode() == 0 ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM : 0));
+    d.setContentView(box);
+    d.setOnDismissListener(x -> { player.release(); brightness(-1f); cordova.getActivity().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); t.web.onResume(); });
+    player.addListener(new androidx.media3.common.Player.Listener() {
+      @Override public void onPlayerError(androidx.media3.common.PlaybackException e) { toast("المشغل الداخلي ماقدرش يشغل الرابط: " + e.getErrorCodeName()); }
+    });
+    t.web.onPause(); d.show();
+    player.setMediaItem(androidx.media3.common.MediaItem.fromUri(url)); player.prepare(); player.play();
   }
 
   private boolean listBlocksPage(String url, String h, String source) {
