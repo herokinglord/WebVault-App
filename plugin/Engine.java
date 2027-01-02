@@ -452,13 +452,12 @@ public class Engine extends CordovaPlugin {
       }
       // الرابط المطلوب في نافذة جديدة (window.open / target=_blank) يتفتح في نفس التبويب
       @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
-        if (!gesture) { toast("اتمنعت نافذة بتفتح من غير ضغطة"); return false; }
-        // رابط عادي: افتحه مباشرة
-        WebView.HitTestResult hit = v.getHitTestResult(); String link = hit.getExtra(), here = v.getUrl();
-        if (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE && link != null && link.startsWith("http")
-            && (here == null || !link.split("#")[0].equals(here.split("#")[0]))) { openPopup(t, id, Uri.parse(link)); return false; }
-        showPopup(t, msg);
-        return true;
+        WebView.HitTestResult hit = v.getHitTestResult(); String url = hit.getExtra();
+        if (gesture && url != null && hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE) {
+          String h = Uri.parse(url).getHost();
+          if (h != null && !isAdHost(h) && (!enabled || matches(off, t.host) || site(h).equals(site(t.host)))) v.loadUrl(url);
+        }
+        return false;
       }
       @Override public void onShowCustomView(View view, CustomViewCallback done) {
         if (full != null) { done.onCustomViewHidden(); return; }
