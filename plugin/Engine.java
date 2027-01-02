@@ -383,7 +383,7 @@ public class Engine extends CordovaPlugin {
         String h = r.getUrl().getHost();
         if (h == null) return null;
         if (matches(allow, h)) return null;
-        if (isAdHost(h) || isAdUrl(full) || matches(block, h) || (matches(third, h) && !site(h).equals(site(t.host)))) {
+        if (isAdHost(h) || isAdUrl(full) || (AdBlock.ready ? AdBlock.check(full, "https://" + t.host + "/", kind(r)) : matches(block, h) || (matches(third, h) && !site(h).equals(site(t.host))))) {
           v.post(() -> emit("blocked", id, "", ++t.blocked));
           return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
         }
@@ -394,8 +394,8 @@ public class Engine extends CordovaPlugin {
         String sc = r.getUrl().getScheme(); if (!("http".equals(sc) || "https".equals(sc))) return true;
         String h = r.getUrl().getHost();
         String full = r.getUrl().toString();
-        if (!enabled || !r.isForMainFrame() || h == null || t.host.isEmpty() || matches(off, t.host) || site(h).equals(site(t.host))) return false;
-        boolean bad = isAdHost(h) || isAdUrl(full) || matches(block, h) || matches(third, h);
+        if (!enabled || !r.isForMainFrame() || h == null || t.host.isEmpty() || matches(off, t.host) || matches(allow, h) || site(h).equals(site(t.host))) return false;
+        boolean bad = isAdHost(h) || isAdUrl(full) || listBlocksPage(full, h, t.host);
         if (bad) { emit("blocked", id, "", ++t.blocked); return true; }
         return false;
       }
@@ -451,12 +451,22 @@ public class Engine extends CordovaPlugin {
       // الرابط المطلوب في نافذة جديدة (window.open / target=_blank) يتفتح في نفس التبويب
       @Override public boolean onCreateWindow(WebView v, boolean dialog, boolean gesture, android.os.Message msg) {
         if (!gesture) return false;
+        // رابط عادي: افتحه مباشرة
+        WebView.HitTestResult hit = v.getHitTestResult(); String link = hit.getExtra(), here = v.getUrl();
+        if (hit.getType() == WebView.HitTestResult.SRC_ANCHOR_TYPE && link != null && link.startsWith("http")
+            && (here == null || !link.split("#")[0].equals(here.split("#")[0]))) { openPopup(t, id, Uri.parse(link)); return false; }
         final WebView temp = new WebView(cordova.getActivity());
         temp.setWebViewClient(new WebViewClient() {
           private boolean handled;
           @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest r) {
-            if (handled) return true;
-            handled = true; openPopup(t, id, r.getUrl()); view.post(view::destroy); return true;
+            return take(view, r.getUrl());
+          }
+          @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap f) { take(view, Uri.parse(url)); }
+          // about:blank وأمثالها تتساب لحد ما الرابط الحقيقي يوصل
+          private boolean take(WebView view, Uri uri) {
+            String sc = uri.getScheme();
+            if (handled || !("http".equals(sc) || "https".equals(sc))) return handled;
+            handled = true; view.stopLoading(); openPopup(t, id, uri); view.post(view::destroy); return true;
           }
         });
         ((WebView.WebViewTransport) msg.obj).setWebView(temp); msg.sendToTarget();
@@ -483,13 +493,30 @@ public class Engine extends CordovaPlugin {
     return t;
   }
 
+  private boolean listBlocksPage(String url, String h, String source) {
+    return AdBlock.ready ? AdBlock.check(url, "https://" + source + "/", "document") : matches(block, h) || matches(third, h);
+  }
+
+  // نوع الطلب زي ما محرك الفلترة بيفهمه
+  private static String kind(WebResourceRequest r) {
+    String path = String.valueOf(r.getUrl().getPath()).toLowerCase(Locale.US);
+    String accept = String.valueOf(r.getRequestHeaders().get("Accept"));
+    if (path.endsWith(".js")) return "script";
+    if (path.endsWith(".css") || accept.startsWith("text/css")) return "stylesheet";
+    if (path.matches(".*\\.(png|jpe?g|gif|webp|svg|ico)") || accept.startsWith("image/")) return "image";
+    if (path.matches(".*\\.(mp4|webm|m3u8|ts|mp3|m4a)")) return "media";
+    if (path.matches(".*\\.(woff2?|ttf|otf)")) return "font";
+    if (accept.startsWith("text/html")) return "sub_frame";
+    return "xmlhttprequest";
+  }
+
   private void openPopup(Tab t, int id, Uri uri) {
     String url = uri.toString(), h = uri.getHost(), sc = uri.getScheme();
     if (h == null || !("http".equals(sc) || "https".equals(sc))) return;
     Map<String, String> headers = new HashMap<>();
     if (t.web.getUrl() != null) headers.put("Referer", t.web.getUrl());
     if (!enabled || matches(off, t.host) || matches(allow, h) || site(h).equals(site(t.host))) { t.web.loadUrl(url, headers); return; }
-    if (isAdHost(h) || isAdUrl(url) || matches(block, h)) { emit("blocked", id, "", ++t.blocked); toast("اتحجب: " + h); return; }
+    if (isAdHost(h) || isAdUrl(url) || listBlocksPage(url, h, t.host)) { emit("blocked", id, "", ++t.blocked); toast("اتحجب: " + h); return; }
     new android.app.AlertDialog.Builder(cordova.getActivity())
       .setTitle("الصفحة عايزة تفتح موقع تاني").setMessage(h)
       .setPositiveButton("فتح", (d, which) -> t.web.loadUrl(url, headers))
@@ -1443,6 +1470,15 @@ public class Engine extends CordovaPlugin {
       }
       if (h == null) continue; h = h.toLowerCase(Locale.US).trim(); if (h.startsWith("*.")) h = h.substring(2);
       if (!h.contains(".") || h.contains(" ")) continue;
+      // قاعدة حجب ليها مسار أو شرط (script, image, popup, domain=...) ماتحجبش الدومين كله
+      if (!allow) {
+        String low = l.toLowerCase(Locale.US); int at = low.indexOf(h);
+        String rest = at < 0 ? "" : low.substring(at + h.length());
+        if (!rest.isEmpty() && !rest.equals("^") && !rest.equals("^|") && !rest.equals("/")) continue;
+        boolean narrow = false;
+        for (String o : opts.split(",")) if (!o.isEmpty() && !o.matches("third-party|3p|all|important|document|doc")) narrow = true;
+        if (narrow) continue;
+      }
       Set<String> target = allow ? al : thirdParty ? t : b; if (target.add(h)) n++;
     }
     return n;
@@ -1462,6 +1498,9 @@ public class Engine extends CordovaPlugin {
     Set<String> offLists = prefSet("off"); android.content.SharedPreferences.Editor ed = fprefs().edit();
     for (File f : dir().listFiles()) if (f.getName().endsWith(".txt") && !offLists.contains(f.getName())) try (Reader r = new FileReader(f)) { int c = parse(r, b, t, al); n += c; ed.putInt("n_" + f.getName(), c); } catch (IOException ignored) {}
     ed.apply();
+    StringBuilder paths = new StringBuilder();
+    for (File f : dir().listFiles()) if (f.getName().endsWith(".txt") && !offLists.contains(f.getName())) paths.append(f.getAbsolutePath()).append('\n');
+    AdBlock.reload(paths.toString());
     block = b; third = t; allow = al; emit("rules", 0, "", n); return n;
   }
 
